@@ -9,23 +9,23 @@
 <body>
   <main class="shell">
     <section class="card hero">
-      <p class="eyebrow">Brainly ambassadors · Slack progress tracking</p>
+      <p class="eyebrow">For Brainly ambassadors</p>
       <h1>Brainly Tracker</h1>
-      <p class="lead">Record the visible answer count from your public Brainly profile and compare progress with your ambassador team in Slack.</p>
-      <a class="button" href="tutorial.html">Read the tutorial</a>
+      <p class="lead">See your Brainly answers and how your team is doing - all in Slack.</p>
+      <a class="button" href="tutorial.html">Read the easy guide</a>
     </section>
     <section class="card">
-      <h2>Quick start</h2>
+      <h2>Start here - 3 easy steps</h2>
       <ol>
-        <li>In Slack, run <code>/answers link &lt;your public Brainly profile URL&gt;</code>.</li>
-        <li>Wait for the scheduled browser worker to sync your public profile. If Brainly blocks it, run <code>/answers sync</code> in Slack and use the bookmarklet from your own browser to push the count and dated answers to Supabase.</li>
-        <li>Your count is stored in Supabase, so phone, PC, and Slack all read the same latest total.</li>
+        <li>In Slack, type <code>/answers link</code> and paste your Brainly profile link.<br>Example: <code>/answers link https://brainly.ph/app/profile/44277290</code></li>
+        <li>That is it. We will update your answers for you.</li>
+        <li>If Slack sends you a link, tap it and follow the 3 steps on that page. It takes less than a minute.</li>
       </ol>
-      <p>Use <code>/answers week</code>, <code>/answers month</code>, or <code>/answers leaderboard</code> in Slack to view progress.</p>
+      <p>Want to check your answers? Type <code>/answers</code> in Slack.</p>
     </section>
     <section class="card grid">
-      <div><h2>Privacy</h2><p>The worker reads only the public profile. It does not request Brainly passwords, cookies, or session tokens.</p></div>
-      <div><h2>Periods</h2><p>Track the last 7, 14, 30, 60, or 90 days with Slack commands and team leaderboards.</p></div>
+      <div><h2>Your privacy</h2><p>We never ask for your Brainly password. We only look at your public profile.</p></div>
+      <div><h2>Team ranking</h2><p>Type <code>/answers leaderboard</code> in Slack to see how the team is doing. Type <code>/answers week</code> or <code>/answers month</code> to see your recent answers.</p></div>
     </section>
   </main>
 </body>

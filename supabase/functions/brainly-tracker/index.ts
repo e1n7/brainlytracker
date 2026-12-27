@@ -27,7 +27,7 @@ function cleanBrainlyUrl(value: string) {
     const url = new URL(value);
     if (url.protocol !== "https:" || !profileHost(url.hostname) || !url.pathname.includes("/profile/")) throw new Error();
     return `${url.origin}${url.pathname}`;
-  } catch { throw new Error("Use a public HTTPS Brainly profile URL, for example https://brainly.ph/app/profile/44277290."); }
+  } catch { throw new Error("Please send your Brainly profile link like this: https://brainly.ph/app/profile/44277290"); }
 }
 const COMPACT_UNITS: Record<string, number> = { K: 1_000, M: 1_000_000, B: 1_000_000_000 };
 function decodeEntities(value: string) { return value.replace(/&nbsp;|&#160;/gi, " ").replace(/&amp;/gi, "&").replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">"); }
@@ -55,7 +55,7 @@ async function fetchBrainlyCount(profileUrl: string) {
   const response = await fetch(profileUrl, { headers: { Accept: "text/html,application/xhtml+xml", "User-Agent": "BrainlyTracker/1.0 (public-profile-sync)" } });
   if (!response.ok) throw new Error(`Brainly returned HTTP ${response.status}`);
   const parsed = parseBrainlyAnswerCount(await response.text());
-  if (!parsed) throw new Error("Brainly answer count was not found; the profile may require a browser or CAPTCHA.");
+  if (!parsed) throw new Error("We could not read your Brainly profile yet. Please try updating from your browser with /answers sync.");
   return parsed;
 }
 function parseAnsweredAt(text: unknown, now = new Date()) {
@@ -175,7 +175,7 @@ async function sendReminders() {
     try {
       const token = await issueToken(row.slack_id);
       const link = `${PUBLIC_APP_URL}/sync?token=${encodeURIComponent(token.token)}`;
-      await sendSlackMessage(row.slack_id, `Your Brainly profile is due for a sync. The automatic worker updates Supabase when Brainly allows access. If it is blocked, open this one-time link, drag the bookmarklet to your bookmarks bar, then click it on your loaded Brainly profile to push the count and dated answers to Supabase: ${link} Phone, PC, and Slack all read the same Supabase row.`);
+      await sendSlackMessage(row.slack_id, `Hi! Time to update your Brainly answers.\n\n1. Tap this link: ${link}\n2. Drag the purple button to your bookmarks bar\n3. Open your Brainly profile and click that bookmark\n\nDone! Your count will update everywhere.`);
       await db(`ambassadors?slack_id=eq.${encodeURIComponent(row.slack_id)}`, { method: "PATCH", body: JSON.stringify({ last_reminder_at: nowIso(), updated_at: nowIso() }) });
       results.push({ slack_id: row.slack_id, reminded: true });
     } catch (error) {
@@ -208,47 +208,47 @@ async function slackVerify(req: Request, raw: string) {
 }
 function tutorialUrl() { return `${PUBLIC_APP_URL}/tutorial`; }
 function syncPage(row: any, token: string, expiresAt: string) {
-  const countText = row?.brainly_count === null || row?.brainly_count === undefined ? "No synced count yet." : `Latest synced count: ${Number(row.brainly_count).toLocaleString()} answers.`;
-  const syncedText = row?.synced_at ? `Last synced ${escapeHtml(new Date(row.synced_at).toLocaleString())}.` : "Not synced yet.";
-  const errorText = row?.sync_error ? `<p style="color:#8a1c1c">Last sync error: ${escapeHtml(row.sync_error)}</p>` : "";
+  const countText = row?.brainly_count === null || row?.brainly_count === undefined ? "No answers saved yet. This page will save them for you." : `Your saved answers: ${Number(row.brainly_count).toLocaleString()}`;
+  const syncedText = row?.synced_at ? `Last updated ${escapeHtml(new Date(row.synced_at).toLocaleString())}.` : "Not updated yet.";
+  const errorText = row?.sync_error ? `<p style="color:#8a1c1c">Last try hit a problem: ${escapeHtml(row.sync_error)}</p>` : "";
   const endpoint = `${PUBLIC_APP_URL}/api/sync`;
-  const bookmarklet = `javascript:(async()=>{const t=${JSON.stringify(token)},u=location.href.split('#')[0],s=((document.body&&document.body.innerText)||document.documentElement.textContent||'').replace(/\u00a0/g,' ').replace(/\s+/g,' '),tab=(document.querySelector('[data-testid="profile_page_answers_tab"]')?.textContent||'').replace(/\s+/g,' ').trim(),tm=tab.match(/answers\s+([\d][\d,. ]*?)\s*([KMB])?$/i),raw=tm?tm[1]:null,acts=[];document.querySelectorAll('[data-testid="user_profile_content_list_item"]').forEach(c=>{const h=c.querySelector('[data-testid="user_profile_content_header"]');if(!h)return;const x=(c.innerText||'').replace(/\s+/g,' ').trim();if(!/\banswered\b/i.test(x))return;const a=h.querySelector('a[data-testid="user_profile_content_header_question_link"]'),href=a?.getAttribute('href')||'',qm=href.match(/\/question\/(\d+)/),dm=x.match(/(just now|yesterday|today|an?\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?)\s+ago|\d+\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?)\s+ago)/i);if(dm||qm)acts.push({text:x.slice(0,1800),dateText:dm?dm[0]:null,questionId:qm?qm[1]:null})});let count=null,approximate=false;if(raw){const rm=raw.trim().match(/^([\d][\d,. ]*?)\s*([KMB])?$/i);if(rm){const n=Number(rm[1].replace(/[,. ]/g,''));const mult=rm[2]?{K:1e3,M:1e6,B:1e9}[rm[2].toUpperCase()]:1;if(Number.isFinite(n)){count=Math.round(n*mult);approximate=Boolean(rm[2])}}}if(count===null){const m=s.match(/\banswers\b\s*[:\-]?\s*([\d][\d,. ]*)\s*([KMB])?\b/i);if(m){const n=Number(m[1].replace(/[,. ]/g,''));const mult=m[2]?{K:1e3,M:1e6,B:1e9}[m[2].toUpperCase()]:1;if(Number.isFinite(n)){count=Math.round(n*mult);approximate=Boolean(m[2])}}}if(count===null||!Number.isSafeInteger(count)){alert('Could not find an exact Answers count on this page. Wait for your profile to finish loading, then click the bookmarklet again.');return}const r=await fetch(${JSON.stringify(endpoint)},{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t,profileUrl:u,count,approximate,activities:acts})});const j=await r.json().catch(()=>({}));alert(j.message||j.error||'Sync complete.')})()`;
-  return `<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker Sync</title><style>body{font:16px system-ui;max-width:680px;margin:40px auto;padding:0 20px;line-height:1.6;background:#f6f4f8;color:#241b24}.card{background:#fff;border-radius:18px;padding:28px 30px;box-shadow:0 8px 30px #241b2418}h1{margin-top:0;color:#4a154b}a{color:#4a154b;font-weight:700}a.btn{display:inline-block;background:#4a154b;color:#fff;padding:12px 18px;border-radius:7px;text-decoration:none}.note{background:#f0ebf1;border-radius:10px;padding:12px 16px}</style><div class="card"><h1>Brainly sync status</h1><p>${countText}</p><p>${syncedText}</p>${errorText}<p>Counts are read from Supabase on every device. The automatic browser worker syncs your linked public profile every six hours. When Brainly blocks the worker, use the bookmarklet below from your own signed-in browser instead. It reads the visible Answers total and dated activity on the page, then posts them to Supabase with this one-time token. No service-role key is ever placed in browser code.</p><h2>Push stats from your browser</h2><ol><li>Drag the button below to your bookmarks bar.</li><li>Open your linked Brainly profile and wait until it fully loads.</li><li>Click the bookmarklet. It sends the count and visible dated answers to Supabase, and the token is then cleared server-side.</li></ol><p><a class="btn" href="${escapeHtml(bookmarklet)}">Sync to Supabase</a></p><p class="note">This one-time link expires at ${escapeHtml(new Date(expiresAt).toLocaleString())}. It reads only the visible page. It does not collect passwords, cookies, session tokens, or private credentials, and it cannot change any other ambassador's row.</p><p><a href="${escapeHtml(tutorialUrl())}">Read the complete tutorial</a></p></div>`;
+  const bookmarklet = `javascript:(async()=>{const t=${JSON.stringify(token)},u=location.href.split('#')[0],s=((document.body&&document.body.innerText)||document.documentElement.textContent||'').replace(/\u00a0/g,' ').replace(/\s+/g,' '),tab=(document.querySelector('[data-testid="profile_page_answers_tab"]')?.textContent||'').replace(/\s+/g,' ').trim(),tm=tab.match(/answers\s+([\d][\d,. ]*?)\s*([KMB])?$/i),raw=tm?tm[1]:null,acts=[];document.querySelectorAll('[data-testid="user_profile_content_list_item"]').forEach(c=>{const h=c.querySelector('[data-testid="user_profile_content_header"]');if(!h)return;const x=(c.innerText||'').replace(/\s+/g,' ').trim();if(!/\banswered\b/i.test(x))return;const a=h.querySelector('a[data-testid="user_profile_content_header_question_link"]'),href=a?.getAttribute('href')||'',qm=href.match(/\/question\/(\d+)/),dm=x.match(/(just now|yesterday|today|an?\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?)\s+ago|\d+\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?)\s+ago)/i);if(dm||qm)acts.push({text:x.slice(0,1800),dateText:dm?dm[0]:null,questionId:qm?qm[1]:null})});let count=null,approximate=false;if(raw){const rm=raw.trim().match(/^([\d][\d,. ]*?)\s*([KMB])?$/i);if(rm){const n=Number(rm[1].replace(/[,. ]/g,''));const mult=rm[2]?{K:1e3,M:1e6,B:1e9}[rm[2].toUpperCase()]:1;if(Number.isFinite(n)){count=Math.round(n*mult);approximate=Boolean(rm[2])}}}if(count===null){const m=s.match(/\banswers\b\s*[:\-]?\s*([\d][\d,. ]*)\s*([KMB])?\b/i);if(m){const n=Number(m[1].replace(/[,. ]/g,''));const mult=m[2]?{K:1e3,M:1e6,B:1e9}[m[2].toUpperCase()]:1;if(Number.isFinite(n)){count=Math.round(n*mult);approximate=Boolean(m[2])}}}if(count===null||!Number.isSafeInteger(count)){alert('We could not see your answer count yet. Wait for your profile to fully load, then click the bookmark again.');return}const r=await fetch(${JSON.stringify(endpoint)},{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t,profileUrl:u,count,approximate,activities:acts})});const j=await r.json().catch(()=>({}));alert(j.message||j.error||'Done! Your answers are saved.')})()`;
+  return `<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker Sync</title><style>body{font:16px system-ui;max-width:680px;margin:40px auto;padding:0 20px;line-height:1.6;background:#f6f4f8;color:#241b24}.card{background:#fff;border-radius:18px;padding:28px 30px;box-shadow:0 8px 30px #241b2418}h1{margin-top:0;color:#4a154b}a{color:#4a154b;font-weight:700}a.btn{display:inline-block;background:#4a154b;color:#fff;padding:12px 18px;border-radius:7px;text-decoration:none}.note{background:#f0ebf1;border-radius:10px;padding:12px 16px}</style><div class="card"><h1>Update your answers</h1><p>${countText}</p><p>${syncedText}</p>${errorText}<p>Almost there! Just 3 quick steps:</p><ol><li><strong>Drag</strong> the purple button below to your bookmarks bar (at the top of your browser).</li><li><strong>Open</strong> your Brainly profile page and wait for it to load.</li><li><strong>Click</strong> the bookmark you just saved.</li></ol><p>That is it - we will save your answers for you. No typing needed.</p><p><a class="btn" href="${escapeHtml(bookmarklet)}">Update my answers</a></p><p class="note">This link works for 30 minutes. It only looks at your public profile page - it never asks for your password.</p><p><a href="${escapeHtml(tutorialUrl())}">See the easy guide</a></p></div>`;
 }
 async function commandResponse(command: Record<string, string>) {
   const userId = command.user_id;
   const args = (command.text || "").trim().split(/\s+/).filter(Boolean);
   const sub = (args[0] || "").toLowerCase();
-  if (sub === "help") return ephemeral(`*Brainly Tracker commands*\n\`/answers link <profile URL>\`\n\`/answers sync\`\n\`/answers week|2 weeks|month|2 months|3 months\`\n\`/answers leaderboard [period]\`\nTutorial: ${tutorialUrl()}`);
-  if (sub === "tutorial") return ephemeral(`Open the Brainly Tracker tutorial: ${tutorialUrl()}`);
+  if (sub === "help") return ephemeral(`*Brainly Tracker - what you can do*\n\n- First time? Send your profile: \`/answers link <your Brainly profile link>\`\n- Update your answers now: \`/answers sync\`\n- See your latest count: \`/answers\`\n- Answers this week or month: \`/answers week\` or \`/answers month\`\n- Team ranking: \`/answers leaderboard\`\n\nEasy guide: ${tutorialUrl()}`);
+  if (sub === "tutorial") return ephemeral(`Here is the easy guide: ${tutorialUrl()}`);
   if (sub === "link") {
     const url = cleanBrainlyUrl(args[1] || "");
     await db("ambassadors", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ slack_id: userId, profile_url: url, updated_at: nowIso() }) });
-    return ephemeral(`Saved your Brainly profile. The automatic browser worker will open the public profile, click Load more, parse dated answers, and update your period counts.`);
+    return ephemeral(`Saved! We will update your answers automatically. Want to update right now? Type \`/answers sync\`.`);
   }
   if (sub === "sync") {
-    if (!await userRow(userId)) throw new Error("Link your Brainly profile first with /answers link <profile URL>.");
+    if (!await userRow(userId)) throw new Error("First, send me your Brainly profile link like this:\n/answers link https://brainly.ph/app/profile/44277290");
     const issued = await issueToken(userId);
     const link = `${PUBLIC_APP_URL}/sync?token=${encodeURIComponent(issued.token)}`;
-    return ephemeral(`Open this one-time link (expires ${new Date(issued.expiresAt).toLocaleString()}), drag the bookmarklet to your bookmarks bar, then click it on your loaded Brainly profile to push your count and dated answers to Supabase: ${link} The automatic worker also keeps syncing on its schedule, and phone, PC, and Slack all read the same Supabase row.`);
+    return ephemeral(`Almost done!\n\n1. Tap this link (good for 30 minutes): ${link}\n2. Drag the purple button to your bookmarks bar\n3. Open your Brainly profile and click that bookmark\n\nYour answers will update everywhere.`);
   }
   if (sub === "leaderboard") {
     const p = periodFor(args.slice(1)) || periods.week;
     const rows = await progress(p.days);
-    if (!rows.length) return { response_type: "in_channel", text: `No parsed Brainly activity has been recorded during ${p.label} yet. Ask ambassadors to link their public profile and wait for the automatic browser sync.` };
-    if (rows.length === 1 && rows[0].slack_id === userId) return { response_type: "in_channel", text: `You are currently the only ambassador with a Brainly sync during ${p.label}. Ask another ambassador to link and sync their profile.` };
-    return { response_type: "in_channel", text: `*Brainly answer progress leaderboard — ${p.label}*\n${rows.map((r, i) => `${i + 1}. ${r.brainly_name ? `*${r.brainly_name}*` : `<@${r.slack_id}>`} — *${r.total.toLocaleString()}* answers in period${r.has_baseline ? "" : " (baseline needed)"}`).join("\n")}\n_Sync at the beginning and end of a period for accurate progress._` };
+    if (!rows.length) return { response_type: "in_channel", text: `No answers recorded for ${p.label} yet. Be the first - type \`/answers sync\` to add yours.` };
+    if (rows.length === 1 && rows[0].slack_id === userId) return { response_type: "in_channel", text: `You are the only one on the board for ${p.label} so far. Invite a teammate to try \`/answers sync\`.` };
+    return { response_type: "in_channel", text: `*Team ranking — ${p.label}*\n${rows.map((r, i) => `${i + 1}. ${r.brainly_name ? `*${r.brainly_name}*` : `<@${r.slack_id}>`} — *${r.total.toLocaleString()}* answers`).join("\n")}\n_Tip: update at the start and end of the period for a fair count._` };
   }
   const p = periodFor(args);
   if (p) {
     const rows = await progress(p.days);
     const row = rows.find((r) => r.slack_id === userId);
-    if (!row) return ephemeral(`No parsed Brainly activity was found for you during ${p.label}. The automatic browser worker may still be loading your profile or Brainly may require human verification.`);
-    return ephemeral(`You made *${row.total.toLocaleString()}* parsed Brainly answers in ${p.label}. Current account count: *${row.brainly_count.toLocaleString()}*.`);
+    if (!row) return ephemeral(`No answers found for you in ${p.label} yet.\nTry updating now: \`/answers sync\``);
+    return ephemeral(`You made *${row.total.toLocaleString()}* answers in ${p.label}.\nTotal so far: *${row.brainly_count.toLocaleString()}*`);
   }
   const row = await userRow(userId);
-  if (row?.brainly_count !== null && row?.brainly_count !== undefined) return ephemeral(`Your latest synced Brainly count is *${Number(row.brainly_count).toLocaleString()}* answers.`);
-  return ephemeral("No synced Brainly count yet. Use /answers link <public Brainly profile URL>.");
+  if (row?.brainly_count !== null && row?.brainly_count !== undefined) return ephemeral(`Your Brainly answers: *${Number(row.brainly_count).toLocaleString()}*\nWant a fresher number? Type \`/answers sync\`.`);
+  return ephemeral("No answers yet. Send your Brainly profile first:\n/answers link https://brainly.ph/app/profile/44277290");
 }
 
 Deno.serve(async (req) => {
@@ -264,26 +264,26 @@ Deno.serve(async (req) => {
       if (!AUTO_SYNC_SECRET || req.headers.get("x-auto-sync-secret") !== AUTO_SYNC_SECRET) return json({ error: "Unauthorized reminder request." }, 401);
       return json(await sendReminders());
     }
-    if (req.method === "GET" && (url.pathname === "/functions/v1/brainly-tracker" || url.pathname.endsWith("/brainly-tracker/"))) return html(`<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker</title><style>body{font:16px system-ui;background:#f6f4f8;color:#241b24;margin:0;line-height:1.6}.wrap{max-width:820px;margin:0 auto;padding:48px 22px}.card{background:white;border-radius:18px;padding:28px 30px;box-shadow:0 8px 30px #241b2418}h1{margin-top:0;color:#4a154b}h2{margin-bottom:8px}code{background:#f0ebf1;padding:3px 6px;border-radius:5px}a{color:#4a154b;font-weight:700}</style><div class="wrap"><div class="card"><h1>Brainly Tracker</h1><p>Track parsed Brainly answer activity with your ambassador team in Slack.</p><h2>Quick start</h2><ol><li>Run <code>/answers link &lt;your public Brainly profile URL&gt;</code> in Slack.</li><li>Wait for the scheduled GitHub Actions browser worker.</li><li>The worker opens the public profile, clicks Load more, and records dated answered activity when available.</li></ol><p>Use <code>/answers week</code>, <code>/answers month</code>, or <code>/answers leaderboard</code> to view period activity.</p><p><a href="${escapeHtml(`${PUBLIC_APP_URL}/tutorial`)}">Read the full tutorial</a></p></div></div>`);
-    if (req.method === "GET" && url.pathname.endsWith("/tutorial")) return html(`<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker Tutorial</title><style>body{font:16px system-ui;background:#f6f4f8;color:#241b24;margin:0;line-height:1.6}.wrap{max-width:820px;margin:0 auto;padding:48px 22px}.card{background:white;border-radius:18px;padding:28px 30px;box-shadow:0 8px 30px #241b2418}h1{margin-top:0;color:#4a154b}h2{margin-top:28px}code{background:#f0ebf1;padding:3px 6px;border-radius:5px}a{color:#4a154b;font-weight:700}</style><div class="wrap"><div class="card"><h1>Brainly Tracker tutorial</h1><p>Brainly Tracker uses a scheduled Playwright browser worker to read public profile statistics and dated answered activity.</p><h2>1. Link your profile</h2><p>In Slack, run <code>/answers link &lt;your public Brainly profile URL&gt;</code>.</p><h2>2. Let the worker parse activity</h2><p>Every six hours, GitHub Actions opens saved public profiles, clicks <b>Load more</b> when available, reads the Answers total, and stores dated activity. If the worker is blocked, use the token bookmarklet from your own browser instead. No count is typed in by hand.</p><h2>3. Check your progress</h2><p>Use <code>/answers week</code>, <code>/answers 2 weeks</code>, <code>/answers month</code>, <code>/answers 2 months</code>, or <code>/answers 3 months</code>. Use <code>/answers leaderboard</code> to compare the team.</p><h2>Privacy and limits</h2><p>The worker does not request Brainly passwords, cookies, or session tokens. CAPTCHA and human-verification challenges are recorded as errors and are never bypassed.</p><p><a href="${escapeHtml(PUBLIC_APP_URL)}">Back to dashboard</a></p></div></div>`);
+    if (req.method === "GET" && (url.pathname === "/functions/v1/brainly-tracker" || url.pathname.endsWith("/brainly-tracker/"))) return html(`<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker</title><style>body{font:16px system-ui;background:#f6f4f8;color:#241b24;margin:0;line-height:1.6}.wrap{max-width:820px;margin:0 auto;padding:48px 22px}.card{background:white;border-radius:18px;padding:28px 30px;box-shadow:0 8px 30px #241b2418}h1{margin-top:0;color:#4a154b}h2{margin-bottom:8px}code{background:#f0ebf1;padding:3px 6px;border-radius:5px}a{color:#4a154b;font-weight:700}</style><div class="wrap"><div class="card"><h1>Brainly Tracker</h1><p>See how many answers you and your team made on Brainly.</p><h2>Start here - 3 easy steps</h2><ol><li>In Slack, type <code>/answers link</code> and paste your Brainly profile link.</li><li>We update your answers for you.</li><li>If Slack sends you a link, tap it and follow the 3 steps on that page.</li></ol><p>To check your count, type <code>/answers</code> in Slack.</p><p><a href="${escapeHtml(`${PUBLIC_APP_URL}/tutorial`)}">Read the easy guide</a></p></div></div>`);
+    if (req.method === "GET" && url.pathname.endsWith("/tutorial")) return html(`<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker Tutorial</title><style>body{font:16px system-ui;background:#f6f4f8;color:#241b24;margin:0;line-height:1.6}.wrap{max-width:820px;margin:0 auto;padding:48px 22px}.card{background:white;border-radius:18px;padding:28px 30px;box-shadow:0 8px 30px #241b2418}h1{margin-top:0;color:#4a154b}h2{margin-top:28px}code{background:#f0ebf1;padding:3px 6px;border-radius:5px}a{color:#4a154b;font-weight:700}</style><div class="wrap"><div class="card"><h1>Easy guide</h1><p>Step 1: In Slack, type <code>/answers link</code> and paste your Brainly profile link. Example: <code>/answers link https://brainly.ph/app/profile/44277290</code></p><p>Step 2: We update your answers automatically. Nothing for you to do.</p><p>Step 3: If Slack sends you a link, tap it, drag the purple button to your bookmarks bar, open your Brainly profile, and click the bookmark.</p><h2>Check your answers</h2><p>Type <code>/answers</code> for your total, <code>/answers week</code> for this week, or <code>/answers leaderboard</code> for the team ranking.</p><p>We never ask for your Brainly password.</p><p><a href="${escapeHtml(PUBLIC_APP_URL)}">Back to start</a></p></div></div>`);
     if (req.method === "GET" && url.pathname.endsWith("/sync")) {
       const row = await rowForToken(url.searchParams.get("token") || "");
-      return row ? html(syncPage(row, url.searchParams.get("token")!, row.sync_token_expires_at)) : html("This sync link is invalid or expired. Run /answers sync again in Slack.", 410);
+      return row ? html(syncPage(row, url.searchParams.get("token")!, row.sync_token_expires_at)) : html("<h1 style=\"font-family:system-ui\">This link has expired</h1><p style=\"font-family:system-ui\">Go back to Slack and type <b>/answers sync</b> to get a fresh link.</p>", 410);
     }
     if (req.method === "POST" && url.pathname.endsWith("/api/sync")) {
       const cors = { "Access-Control-Allow-Origin": "*" };
       const body = await req.json().catch(() => null);
-      if (!body || typeof body !== "object") return json({ error: "Invalid sync request." }, 400, cors);
+      if (!body || typeof body !== "object") return json({ error: "Something went wrong. Please click the bookmark again." }, 400, cors);
       const row = await rowForToken(typeof body.token === "string" ? body.token : "");
-      if (!row) return json({ error: "This sync link is invalid or expired. Run /answers sync again in Slack." }, 410, cors);
+      if (!row) return json({ error: "This link has expired. Go back to Slack and type /answers sync for a fresh link." }, 410, cors);
       const normalizeProfile = (value: string) => value.replace(/\/$/, "").replace(/\/answers$/, "");
       const profileUrl = normalizeProfile(cleanBrainlyUrl(typeof body.profileUrl === "string" ? body.profileUrl : ""));
-      if (!row.profile_url || profileUrl !== normalizeProfile(row.profile_url)) return json({ error: "This profile does not match the profile linked to your Slack account." }, 400, cors);
-      if (!Number.isSafeInteger(body.count) || body.count < 0) return json({ error: "The answer count must be a non-negative integer." }, 400, cors);
+      if (!row.profile_url || profileUrl !== normalizeProfile(row.profile_url)) return json({ error: "This page is not the profile you linked in Slack. Please open your own profile page and click again." }, 400, cors);
+      if (!Number.isSafeInteger(body.count) || body.count < 0) return json({ error: "We could not read your answer count. Please load your profile fully and click again." }, 400, cors);
       const capturedAt = nowIso();
       await saveSync(row, profileUrl, body.count, typeof body.name === "string" ? body.name.slice(0, 100) : null);
       const savedActivities = await saveActivities(row, profileUrl, body.activities, capturedAt).catch(() => 0);
-      return json({ ok: true, message: `Synced ${Number(body.count).toLocaleString()} Brainly answers to Supabase${savedActivities ? ` with ${savedActivities} dated activities` : ""}. Phone, PC, and Slack now read the same count.` }, 200, cors);
+      return json({ ok: true, message: `Done! You now have ${Number(body.count).toLocaleString()} answers saved.${savedActivities ? ` We also saved ${savedActivities} recent answers.` : ""} Check Slack, your phone, or PC - they all show the same number now.` }, 200, cors);
     }
     if (req.method === "POST") {
       const raw = await req.text();
@@ -294,6 +294,6 @@ Deno.serve(async (req) => {
     }
     return json({ error: "Not found" }, 404);
   } catch (error) {
-    return json(ephemeral(`Could not process that request: ${error instanceof Error ? error.message : "unknown error"}`), 200);
+    return json(ephemeral(error instanceof Error ? error.message : "Something went wrong. Please try again."), 200);
   }
 });

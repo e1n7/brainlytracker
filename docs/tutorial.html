@@ -9,29 +9,35 @@
 <body>
   <main class="shell">
     <section class="card">
-      <p class="eyebrow">Brainly Tracker tutorial</p>
-      <h1>Track Brainly answers in Slack</h1>
-      <p class="lead">Brainly Tracker automatically reads your public Brainly profile with a scheduled Playwright browser worker. It does not sign in to Brainly or access private account data.</p>
-      <h2>1. Link your profile</h2>
-      <p>In Slack, run:</p>
+      <p class="eyebrow">Easy guide</p>
+      <h1>Track your Brainly answers in Slack</h1>
+      <p class="lead">No password needed. It only takes a minute to set up.</p>
+      <h2>Step 1 - Send your profile (one time only)</h2>
+      <p>In Slack, type:</p>
       <pre><code>/answers link https://brainly.ph/app/profile/44277290</code></pre>
-      <p>Replace the example URL with your own public Brainly profile URL. The GitHub Actions worker checks saved profiles every six hours, clicks <strong>Load more</strong> when available, reads the account Answers total, and stores dated <code>answered</code> activity. Phone, PC, and Slack all read the same Supabase row.</p>
-      <h2>2. Let the automatic worker run</h2>
-      <p>The worker syncs on its schedule. If Brainly asks “Are you human?” or blocks automated access, the worker records a clear error and does not bypass the protection.</p>
-      <h2>3. If the worker is blocked, push from your browser</h2>
-      <p>Run <code>/answers sync</code> in Slack for a one-time link, drag the bookmarklet to your bookmarks bar, then click it on your loaded Brainly profile. It reads the visible Answers total and dated activity and posts them to Supabase with the one-time token. No count is typed in by hand, and no service-role key is ever placed in browser code. See <a href="sync.html">the sync page</a> for details.</p>
-      <h2>4. Check progress</h2>
+      <p>Replace that example with your own Brainly profile link.</p>
+      <h2>Step 2 - We update your answers for you</h2>
+      <p>You do not need to do anything. We check your profile and save your answers. Slack, your phone, and your PC will all show the same number.</p>
+      <h2>Step 3 - If Slack sends you a link, do this</h2>
+      <p>This only happens if we could not update automatically. The link works for 30 minutes.</p>
+      <ol>
+        <li><strong>Drag</strong> the purple button to your bookmarks bar (at the top of your browser).</li>
+        <li><strong>Open</strong> your Brainly profile page and wait for it to load.</li>
+        <li><strong>Click</strong> the bookmark you just saved.</li>
+      </ol>
+      <p>Done! No typing needed. See <a href="sync.html">the sync page</a> if you get stuck.</p>
+      <h2>Check your answers anytime</h2>
       <ul>
-        <li><code>/answers</code> — latest lifetime count.</li>
-        <li><code>/answers week</code> — last 7 days.</li>
-        <li><code>/answers 2 weeks</code> — last 14 days.</li>
-        <li><code>/answers month</code> — last 30 days.</li>
-        <li><code>/answers 2 months</code> — last 60 days.</li>
-        <li><code>/answers 3 months</code> — last 90 days.</li>
-        <li><code>/answers leaderboard 2 weeks</code> — team progress in-channel.</li>
+        <li><code>/answers</code> - your total answers</li>
+        <li><code>/answers week</code> - answers this week</li>
+        <li><code>/answers 2 weeks</code> - answers in the last 2 weeks</li>
+        <li><code>/answers month</code> - answers this month</li>
+        <li><code>/answers 2 months</code> - answers in the last 2 months</li>
+        <li><code>/answers 3 months</code> - answers in the last 3 months</li>
+        <li><code>/answers leaderboard</code> - team ranking</li>
       </ul>
-      <h2>Privacy and safety</h2>
-      <p>Brainly Tracker does not request or store Brainly passwords, cookies, session tokens, or private credentials. It reads only the public profile URL, the public Answers statistic, and public dated activity. Compact values such as <code>18.9K</code> are approximate unless exact embedded page data is available.</p>
+      <h2>Your privacy</h2>
+      <p>We never ask for your Brainly password. We only look at your public profile page. Please keep your Slack link private - do not share it with others.</p>
       <p><a href="index.html">Back to Brainly Tracker</a></p>
     </section>
   </main>
