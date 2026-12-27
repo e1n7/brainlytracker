@@ -5,32 +5,69 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Brainly Tracker sync</title>
   <link rel="stylesheet" href="../style.css">
-  <script>
-    // The real button only exists on the secure Slack link page.
-    // If this info page was opened with a token, forward it there so the button shows.
-    (function () {
-      var token = new URLSearchParams(location.search).get("token");
-      if (token) {
-        location.replace("https://rlyvzozmtnjfnvczojgy.supabase.co/functions/v1/brainly-tracker/sync?token=" + encodeURIComponent(token));
-      }
-    })();
-  </script>
+  <style>
+    .btn{display:inline-block;background:#4a154b;color:#fff;padding:12px 18px;border-radius:7px;text-decoration:none;font-weight:700}
+    .note{background:#f0ebf1;border-radius:10px;padding:12px 16px}
+    .hidden{display:none}
+  </style>
 </head>
 <body>
   <main class="shell">
     <section class="card">
       <p class="eyebrow">Update your answers</p>
       <h1>Update your answers</h1>
-      <p>Did Slack send you here? Great - just do these 3 steps:</p>
-      <ol>
-        <li><strong>Drag</strong> the purple button to your bookmarks bar (at the top of your browser).</li>
-        <li><strong>Open</strong> your Brainly profile page and wait for it to load.</li>
-        <li><strong>Click</strong> the bookmark you just saved.</li>
-      </ol>
-      <p>Done! Your answers will update in Slack, on your phone, and on your PC.</p>
-      <p>Link expired? Go back to Slack and type <code>/answers sync</code> for a fresh link.</p>
+
+      <div id="need-token">
+        <p>Did Slack send you here? Great - just do these 3 steps:</p>
+        <ol>
+          <li><strong>Drag</strong> the purple button below to your bookmarks bar (at the top of your browser).</li>
+          <li><strong>Open</strong> your Brainly profile page and wait for it to load.</li>
+          <li><strong>Click</strong> the bookmark you just saved.</li>
+        </ol>
+        <p>Done! Your answers will update in Slack, on your phone, and on your PC.</p>
+        <p>Link expired? Go back to Slack and type <code>/answers sync</code> for a fresh link.</p>
+      </div>
+
+      <div id="has-token" class="hidden">
+        <p>Almost there! Just 3 quick steps:</p>
+        <ol>
+          <li><strong>Drag</strong> the purple button below to your bookmarks bar (at the top of your browser).</li>
+          <li><strong>Open</strong> your Brainly profile page and wait for it to load.</li>
+          <li><strong>Click</strong> the bookmark you just saved.</li>
+        </ol>
+        <p>That is it - we will save your answers for you. No typing needed.</p>
+        <p><a class="btn" id="sync-button" href="#">Update my answers</a></p>
+        <p class="note">This link works for 30 minutes. It only looks at your public profile page - it never asks for your password.</p>
+      </div>
+
       <p><a href="../tutorial.html">Read the easy guide</a> · <a href="../index.html">Back to Brainly Tracker</a></p>
     </section>
   </main>
+  <script>
+    (function () {
+      var token = new URLSearchParams(location.search).get("token");
+      if (!token) return;
+      var endpoint = "https://rlyvzozmtnjfnvczojgy.supabase.co/functions/v1/brainly-tracker/api/sync";
+      var code = "(async()=>{"
+        + "const t=" + JSON.stringify(token) + ",u=location.href.split('#')[0],"
+        + "s=((document.body&&document.body.innerText)||document.documentElement.textContent||'').replace(/\\u00a0/g,' ').replace(/\\s+/g,' '),"
+        + "tab=(document.querySelector('[data-testid=\"profile_page_answers_tab\"]')?.textContent||'').replace(/\\s+/g,' ').trim(),"
+        + "tm=tab.match(/answers\\s+([\\d][\\d,. ]*?)\\s*([KMB])?$/i),raw=tm?tm[1]:null,acts=[];"
+        + "document.querySelectorAll('[data-testid=\"user_profile_content_list_item\"]').forEach(c=>{"
+        + "const h=c.querySelector('[data-testid=\"user_profile_content_header\"]');if(!h)return;"
+        + "const x=(c.innerText||'').replace(/\\s+/g,' ').trim();if(!/\\banswered\\b/i.test(x))return;"
+        + "const a=h.querySelector('a[data-testid=\"user_profile_content_header_question_link\"]'),href=a?.getAttribute('href')||'',qm=href.match(/\\/question\\/(\\d+)/),dm=x.match(/(just now|yesterday|today|an?\\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?)\\s+ago|\\d+\\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?)\\s+ago)/i);"
+        + "if(dm||qm)acts.push({text:x.slice(0,1800),dateText:dm?dm[0]:null,questionId:qm?qm[1]:null})});"
+        + "let count=null,approximate=false;"
+        + "if(raw){const rm=raw.trim().match(/^([\\d][\\d,. ]*?)\\s*([KMB])?$/i);if(rm){const n=Number(rm[1].replace(/[,. ]/g,''));const mult=rm[2]?{K:1e3,M:1e6,B:1e9}[rm[2].toUpperCase()]:1;if(Number.isFinite(n)){count=Math.round(n*mult);approximate=Boolean(rm[2])}}}"
+        + "if(count===null){const m=s.match(/\\banswers\\b\\s*[:\\-]?\\s*([\\d][\\d,. ]*)\\s*([KMB])?\\b/i);if(m){const n=Number(m[1].replace(/[,. ]/g,''));const mult=m[2]?{K:1e3,M:1e6,B:1e9}[m[2].toUpperCase()]:1;if(Number.isFinite(n)){count=Math.round(n*mult);approximate=Boolean(m[2])}}}"
+        + "if(count===null||!Number.isSafeInteger(count)){alert('We could not see your answer count yet. Wait for your profile to fully load, then click the bookmark again.');return}"
+        + "const r=await fetch(" + JSON.stringify(endpoint) + ",{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t,profileUrl:u,count,approximate,activities:acts})});"
+        + "const j=await r.json().catch(()=>({}));alert(j.message||j.error||'Done! Your answers are saved.')})()";
+      document.getElementById("sync-button").setAttribute("href", "javascript:" + code);
+      document.getElementById("need-token").classList.add("hidden");
+      document.getElementById("has-token").classList.remove("hidden");
+    })();
+  </script>
 </body>
 </html>
