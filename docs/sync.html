@@ -5,6 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Brainly Tracker sync</title>
   <link rel="stylesheet" href="style.css">
+  <script>
+    // The real button only exists on the secure Slack link page.
+    // If this info page was opened with a token, forward it there so the button shows.
+    (function () {
+      var token = new URLSearchParams(location.search).get("token");
+      if (token) {
+        location.replace("https://rlyvzozmtnjfnvczojgy.supabase.co/functions/v1/brainly-tracker/sync?token=" + encodeURIComponent(token));
+      }
+    })();
+  </script>
 </head>
 <body>
   <main class="shell">
