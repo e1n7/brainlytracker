@@ -262,7 +262,7 @@ async function progress(days: number) {
   const start = new Date(end.getTime() - days * 86400000);
   const rows = await db(`brainly_activities?answered_at=gte.${encodeURIComponent(start.toISOString())}&answered_at=lt.${encodeURIComponent(end.toISOString())}&select=slack_id,answered_at&order=slack_id,answered_at&limit=10000`);
   const ambassadors = await db("ambassadors?select=slack_id,brainly_name,brainly_count&limit=500");
-  const profiles = new Map(ambassadors.map((row: any) => [row.slack_id, row]));
+  const profiles = new Map<string, any>(ambassadors.map((row: any) => [row.slack_id, row]));
   const grouped = new Map<string, any[]>();
   for (const row of rows) grouped.set(row.slack_id, [...(grouped.get(row.slack_id) || []), row]);
   return [...grouped.entries()].map(([slack_id, activities]) => ({ slack_id, total: activities.length, has_baseline: true, brainly_name: profiles.get(slack_id)?.brainly_name || null, brainly_count: Number(profiles.get(slack_id)?.brainly_count || 0) })).sort((a, b) => b.total - a.total || b.brainly_count - a.brainly_count || a.slack_id.localeCompare(b.slack_id)).slice(0, 15);
@@ -396,4 +396,3 @@ Deno.serve(async (req) => {
     return json(ephemeral(error instanceof Error ? error.message : "Something went wrong. Please try again."), 200);
   }
 });
-  if (sub === "help") return ephemeral(`*Brainly Tracker - what you can do*\n\n- First time? Send your profile: \`/answers link <your Brainly profile link>\`\n- Update your answers now: \`/answers sync\`\n- Check another member: \`/answers check <their Brainly profile link>\`\n- See your latest count: \`/answers\`\n- Answers this week or month: \`/answers week\` or \`/answers month\`\n- Team ranking: \`/answers leaderboard\`\n\nEasy guide: ${tutorialUrl()}`);
