@@ -12,8 +12,8 @@
       <p class="eyebrow">Easy guide</p>
       <h1>Track your Brainly answers in Slack</h1>
       <p class="lead">No password needed. It only takes a minute to set up.</p>
-      <h2>Watch the full guide (3.5 minutes)</h2>
-      <p>From start to finish: linking your profile, syncing, the drag, the <strong>Show more</strong> clicks on Brainly, and every Slack command.</p>
+      <h2>Watch the full guide (about 2.5 minutes)</h2>
+      <p>From start to finish: linking your profile, automatic updates, the drag, automatic loading of older answers, exact answer dates, checking another member, and every Slack command.</p>
       <video controls playsinline preload="metadata" style="width:100%;height:auto;border-radius:12px;background:#000" poster="">
         <source src="../video/full-guide.mp4" type="video/mp4">
         Your browser cannot play this video. <a href="../video/full-guide.mp4">Download the full guide video</a>.
@@ -21,17 +21,31 @@
       <h2>Step 1 - Send your profile (one time only)</h2>
       <p>In Slack, type:</p>
       <pre><code>/answers link https://brainly.ph/app/profile/44277290</code></pre>
-      <p>Replace that example with your own Brainly profile link.</p>
+      <p>Replace that example with your own Brainly profile link. Use your own link here.</p>
+      <p><strong>Warning:</strong> this command saves the link as <strong>your</strong> profile. To check another member, use <code>/answers check</code> instead (see below).</p>
       <h2>Step 2 - We update your answers for you</h2>
-      <p>You do not need to do anything. We check your profile and save your answers. Slack, your phone, and your PC will all show the same number.</p>
+      <p>You do not need to do anything. We check your profile and save your answers with their exact dates. Slack, your phone, and your PC will all show the same number.</p>
       <h2>Step 3 - If Slack sends you a link, do this</h2>
       <p>This only happens if we could not update automatically. The link works for 30 minutes.</p>
       <ol>
         <li><strong>Drag</strong> the blue button to your bookmarks bar (at the top of your browser).</li>
         <li><strong>Open</strong> your Brainly profile page and wait for it to load.</li>
-        <li><strong>Click</strong> the bookmark you just saved. It clicks "Show more" for you and syncs by itself - no manual clicking needed.</li>
+        <li><strong>Click</strong> the bookmark you just saved, once. <strong>You do not need to click "Show more" yourself.</strong> The bookmark clicks it for you, loads older answers automatically, and stops after 3 months of answers.</li>
       </ol>
-      <p>Done! No typing and no manual "Show more" clicks needed - the bookmark loads more answers, syncs, and confirms in Slack. See <a href="../sync.html">the sync page</a> if you get stuck.</p>
+      <p>Done! No typing and no manual "Show more" clicks needed - the bookmark loads more answers by itself, reads the exact date of each answer, syncs, and confirms in Slack. See <a href="../sync.html">the sync page</a> if you get stuck.</p>
+      <h2>Why the counts are accurate now</h2>
+      <p>Brainly shows labels like "1 week ago" or "3 days ago". Those labels are only approximate. So the bookmark also reads the <strong>exact answer date</strong> from each question page and saves that date. That is what keeps your week, month, and 3-month counts correct. The label is only a fallback if the exact date cannot be read.</p>
+      <h2>New feature - Check another member's answers</h2>
+      <p>Any user can check another member. You do not need to be an admin.</p>
+      <p>In Slack, type:</p>
+      <pre><code>/answers check https://brainly.ph/app/profile/44277290</code></pre>
+      <p>Replace that example with <strong>that member's</strong> Brainly profile link. Then:</p>
+      <ol>
+        <li>Open the sync link Slack sends you.</li>
+        <li>Drag the blue button to your bookmarks bar.</li>
+        <li>Open <strong>that member's</strong> Brainly profile page and click the bookmark once.</li>
+      </ol>
+      <p>The answers save under <strong>that member's</strong> name in Slack. Your own saved profile does not change.</p>
       <h2>Check your answers anytime</h2>
       <ul>
         <li><code>/answers</code> - your total answers</li>
@@ -41,6 +55,8 @@
         <li><code>/answers 2 months</code> - answers in the last 2 months</li>
         <li><code>/answers 3 months</code> - answers in the last 3 months</li>
         <li><code>/answers leaderboard</code> - team ranking</li>
+        <li><code>/answers check &lt;member profile link&gt;</code> - check another member's answers</li>
+        <li><code>/answers help</code> - show the command list anytime</li>
       </ul>
       <h2>Your privacy</h2>
       <p>We never ask for your Brainly password. We only look at your public profile page. Please keep your Slack link private - do not share it with others.</p>
