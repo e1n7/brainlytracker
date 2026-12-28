@@ -91,16 +91,34 @@ export function parseAnsweredAt(text, now = new Date()) {
   if (!text) return null;
   const value = String(text).toLowerCase();
 
+  const dotted = value.match(/(\d{4})-(\d{1,2})-(\d{1,2})/) || value.match(/(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{4})/);
+  if (dotted) {
+    let year = 0, month = 0, day = 0;
+    if (dotted[1].length === 4) { year = Number(dotted[1]); month = Number(dotted[2]); day = Number(dotted[3]); }
+    else {
+      const a = Number(dotted[1]), b = Number(dotted[2]); year = Number(dotted[3]);
+      if (a > 12 && b <= 12) { day = a; month = b; } else if (b > 12 && a <= 12) { day = b; month = a; } else { day = a; month = b; }
+    }
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) return new Date(Date.UTC(year, month - 1, day, 12)).toISOString();
+  }
+
   if (/just now/.test(value)) return now.toISOString();
-  if (/yesterday/.test(value)) return new Date(now.getTime() - 86_400_000).toISOString();
+  if (/yesterday/.test(value)) return new Date(now.getTime() - 129_600_000).toISOString();
   if (/\btoday\b/.test(value)) return now.toISOString();
 
-  const units = { second: 1_000, minute: 60_000, hour: 3_600_000, day: 86_400_000, week: 604_800_000, month: 2_592_000_000 };
+  const dayMs = 86_400_000;
   const numeric = value.match(/(\d+)\s+(second|minute|hour|day|week|month)s?\s+ago/);
-  if (numeric) return new Date(now.getTime() - Number(numeric[1]) * units[numeric[2]]).toISOString();
+  if (numeric) {
+    const n = Number(numeric[1]);
+    const ms = numeric[2] === "second" ? n * 1_000 : numeric[2] === "minute" ? n * 60_000 : numeric[2] === "hour" ? n * 3_600_000 : numeric[2] === "day" ? (n + 0.5) * dayMs : numeric[2] === "week" ? (n * 7 + 3) * dayMs : (n * 30 + 15) * dayMs;
+    return new Date(now.getTime() - ms).toISOString();
+  }
 
   const worded = value.match(/\ban?\s+(second|minute|hour|day|week|month)\s+ago\b/);
-  if (worded) return new Date(now.getTime() - units[worded[1]]).toISOString();
+  if (worded) {
+    const ms = worded[1] === "second" ? 1_000 : worded[1] === "minute" ? 60_000 : worded[1] === "hour" ? 3_600_000 : worded[1] === "day" ? 1.5 * dayMs : worded[1] === "week" ? 10 * dayMs : 45 * dayMs;
+    return new Date(now.getTime() - ms).toISOString();
+  }
 
   const absoluteText = String(text);
   const absolute =
@@ -117,4 +135,53 @@ export function parseAnsweredAt(text, now = new Date()) {
     }
   }
   return null;
+}
+
+export function parseExactAnsweredAt(value, now = new Date()) {
+  if (typeof value !== "string") return null;
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return null;
+  if (parsed.getTime() < Date.parse("2000-01-01T00:00:00Z") || parsed.getTime() > now.getTime() + 86_400_000) return null;
+  return parsed.toISOString();
+}
+
+export function extractExactAnswerCreated(html, userId, nick) {
+  const source = String(html || "");
+  const marker = source.indexOf("window.jsData.question");
+  if (marker < 0) return null;
+  const start = source.indexOf("{", marker);
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let end = -1;
+  for (let i = start; i < source.length; i++) {
+    const ch = source[i];
+    if (escaped) { escaped = false; continue; }
+    if (ch === "\\") { escaped = true; continue; }
+    if (ch === '"') { inString = !inString; continue; }
+    if (inString) continue;
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) { end = i; break; }
+    }
+  }
+  if (end < 0) return null;
+  let question;
+  try {
+    question = JSON.parse(source.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+  const answers = question && question.answers;
+  if (!Array.isArray(answers) || !answers.length) return null;
+  let pick = null;
+  for (const answer of answers) {
+    if (!answer || !answer.created) continue;
+    if (userId != null && answer.userId != null && String(answer.userId) === String(userId)) { pick = answer; break; }
+    if (!pick && nick && answer.user && answer.user.nick && String(answer.user.nick).toLowerCase() === String(nick).toLowerCase()) pick = answer;
+  }
+  if (!pick && userId == null && !nick && answers.length === 1 && answers[0] && answers[0].created) pick = answers[0];
+  return pick && pick.created ? pick.created : null;
 }
