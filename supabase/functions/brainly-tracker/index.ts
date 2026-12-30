@@ -324,7 +324,11 @@ async function commandResponse(command: Record<string, string>) {
   if (sub === "check") {
     const targetUrl = cleanBrainlyUrl(args[1] || "");
     const owner = await findAmbassadorByProfile(targetUrl);
-    if (!owner) return ephemeral(`That profile is not linked to any Slack account yet, so I cannot save its answers under a member name.\nAsk that member to send \`/answers link ${targetUrl}\` first, then you can check again.`);
+    if (!owner) {
+      const issued = await issueToken(userId, targetUrl);
+      const link = `${PUBLIC_APP_URL}/sync.html?token=${encodeURIComponent(issued.token)}`;
+      return ephemeral(`This profile is not linked yet, so this is a read-only check. It will not replace your own linked profile or save the result under your name.\n\n1. Tap this link (good for 30 minutes): ${link}\n2. Drag the blue button to your bookmarks bar\n3. Open that Brainly profile and click the bookmark - the count will be sent back to you`);
+    }
     if (normalizeProfileUrl(owner.profile_url || "") === normalizeProfileUrl(targetUrl) && owner.slack_id === userId) {
       const issued = await issueToken(userId);
       const link = `${PUBLIC_APP_URL}/sync.html?token=${encodeURIComponent(issued.token)}`;
@@ -398,24 +402,36 @@ Deno.serve(async (req) => {
       const targetProfileUrl = row.sync_target_profile_url ? normalizeProfileUrl(String(row.sync_target_profile_url)) : null;
       let ownerRow = row;
       let checkingForOther = false;
+      let unlinkedTarget = false;
       if (targetProfileUrl) {
         if (profileUrl !== targetProfileUrl) return json({ error: "Please open the member profile from the /answers check link, then click the bookmark again." }, 400, cors);
         const owner = await findAmbassadorByProfile(profileUrl);
-        if (!owner) return json({ error: "That profile is not linked to any Slack account yet. Ask that member to link it first with /answers link." }, 400, cors);
-        ownerRow = owner;
-        checkingForOther = owner.slack_id !== row.slack_id;
+        if (owner) {
+          ownerRow = owner;
+          checkingForOther = owner.slack_id !== row.slack_id;
+        } else {
+          ownerRow = null;
+          checkingForOther = true;
+          unlinkedTarget = true;
+        }
       } else if (!row.profile_url || profileUrl !== normalizeProfileUrl(row.profile_url)) {
         return json({ error: "This page is not the profile you linked in Slack. Please open your own profile page and click again. To check another member, use /answers check <their profile link> in Slack first." }, 400, cors);
       }
       if (!Number.isSafeInteger(body.count) || body.count < 0) return json({ error: "We could not read your answer count. Please load your profile fully and click again." }, 400, cors);
       const capturedAt = nowIso();
       const syncDays = [7, 30, 60, 90].includes(body.syncDays) ? Number(body.syncDays) : 90;
-      await saveSync(ownerRow, profileUrl, body.count, typeof body.name === "string" ? body.name.slice(0, 100) : ownerRow.brainly_name || null, syncDays);
-      const savedActivities = await saveActivities(ownerRow, profileUrl, body.activities, capturedAt).catch(() => 0);
-      const ownerLabel = checkingForOther ? ` for ${ownerRow.brainly_name || "that member"}` : "";
-      await sendSlackMessage(ownerRow.slack_id, `Synced ${coverageLabel(syncDays)} of answers. You now have ${Number(body.count).toLocaleString()} Brainly answers.${savedActivities ? ` I also saved ${savedActivities} recent answer(s) for your week/month counts.` : ""} Type /answers in Slack anytime to check. Made more answers later? Run /answers sync for a fresh button.`).catch(() => {});
-      if (checkingForOther) await sendSlackMessage(row.slack_id, `Checked${ownerLabel}: ${Number(body.count).toLocaleString()} Brainly answers.${savedActivities ? ` Saved ${savedActivities} recent answer(s) for week/month counts.` : ""} Your own linked profile was not changed.`).catch(() => {});
-      return json({ ok: true, message: checkingForOther ? `Done! ${Number(body.count).toLocaleString()} answers saved${ownerLabel}.${savedActivities ? ` We also saved ${savedActivities} recent answers.` : ""} Your own profile was not changed.` : `Done! You now have ${Number(body.count).toLocaleString()} answers saved.${savedActivities ? ` We also saved ${savedActivities} recent answers.` : ""} Check Slack, your phone, or PC - they all show the same number now.` }, 200, cors);
+      const savedActivities = ownerRow ? await saveActivities(ownerRow, profileUrl, body.activities, capturedAt).catch(() => 0) : 0;
+      if (ownerRow) {
+        await saveSync(ownerRow, profileUrl, body.count, typeof body.name === "string" ? body.name.slice(0, 100) : ownerRow.brainly_name || null, syncDays);
+      }
+      const ownerLabel = checkingForOther && ownerRow ? ` for ${ownerRow.brainly_name || "that member"}` : "";
+      if (unlinkedTarget) {
+        await sendSlackMessage(row.slack_id, `Checked an unlinked Brainly profile: ${Number(body.count).toLocaleString()} answers. Nothing was saved under your profile.`).catch(() => {});
+      } else {
+        await sendSlackMessage(ownerRow.slack_id, `Synced ${coverageLabel(syncDays)} of answers. You now have ${Number(body.count).toLocaleString()} Brainly answers.${savedActivities ? ` I also saved ${savedActivities} recent answer(s) for your week/month counts.` : ""} Type /answers in Slack anytime to check. Made more answers later? Run /answers sync for a fresh button.`).catch(() => {});
+        if (checkingForOther) await sendSlackMessage(row.slack_id, `Checked${ownerLabel}: ${Number(body.count).toLocaleString()} Brainly answers.${savedActivities ? ` Saved ${savedActivities} recent answer(s) for week/month counts.` : ""} Your own linked profile was not changed.`).catch(() => {});
+      }
+      return json({ ok: true, message: unlinkedTarget ? `Done! The unlinked profile has ${Number(body.count).toLocaleString()} answers. Nothing was saved under your profile.` : checkingForOther ? `Done! ${Number(body.count).toLocaleString()} answers saved${ownerLabel}.${savedActivities ? ` We also saved ${savedActivities} recent answers.` : ""} Your own profile was not changed.` : `Done! You now have ${Number(body.count).toLocaleString()} answers saved.${savedActivities ? ` We also saved ${savedActivities} recent answers.` : ""} Check Slack, your phone, or PC - they all show the same number now.` }, 200, cors);
     }
     if (req.method === "POST") {
       const raw = await req.text();
