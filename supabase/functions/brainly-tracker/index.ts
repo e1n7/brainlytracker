@@ -318,6 +318,12 @@ async function commandResponse(command: Record<string, string>) {
   if (sub === "tutorial") return ephemeral(`Here is the easy guide: ${tutorialUrl()}`);
   if (sub === "link") {
     const url = cleanBrainlyUrl(args[1] || "");
+    const current = await userRow(userId);
+    if (current?.profile_url && normalizeProfileUrl(current.profile_url) !== normalizeProfileUrl(url)) {
+      const issued = await issueToken(userId, url);
+      const link = `${PUBLIC_APP_URL}/sync.html?token=${encodeURIComponent(issued.token)}`;
+      return ephemeral(`Your own profile is already linked, so I did not replace it. This is a read-only check for the other profile and its result will not be saved under your name.\n\n1. Tap this link (good for 30 minutes): ${link}\n2. Drag the blue button to your bookmarks bar\n3. Open the other Brainly profile and click the bookmark - the count will be sent back to you\n\nTo sync your own account later, use /answers sync.`);
+    }
     await db("ambassadors", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ slack_id: userId, profile_url: url, updated_at: nowIso() }) });
     return ephemeral(`Saved! We will update your answers automatically. Want to update right now? Type \`/answers sync\`.`);
   }
