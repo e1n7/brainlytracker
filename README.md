@@ -10,7 +10,7 @@ The server-side parser reads only the public profile response. It recognizes Bra
 - `/answers tutorial` returns the public step-by-step usage guide.
 - A protected automatic-sync endpoint fetches saved public profiles on a schedule.
 - `/answers` shows the latest synced Brainly count.
-- `/answers sync` confirms that the saved profile is queued for the next automatic browser sync.
+- `/answers sync [7 days|30 days|60 days|3 months]` creates a manual sync link for the range you choose. With no range, it uses 3 months.
 - `/answers week|2 weeks|month|2 months|3 months` shows progress for that period.
 - `/answers leaderboard [week|2 weeks|month|2 months|3 months]` posts period progress in-channel.
 - Dated records in `brainly_activities` power period calculations and leaderboards.
@@ -160,7 +160,7 @@ Note: this updates the lifetime total only. Period leaderboards (`/answers week`
 2. The scheduled worker automatically attempts to sync the saved public profile every six hours.
 3. The worker loads more answers automatically and records public dated activity when Brainly allows access.
 4. If Brainly blocks the browser with a human-verification challenge, the worker records the error and does not bypass it; the reminder workflow may notify the ambassador.
-5. If Brainly blocks the worker, run `/answers sync` in Slack, drag the bookmarklet to your bookmarks bar, and click it once on your loaded Brainly profile to push the count and dated answers to Supabase. You never click “Show more” by hand — the bookmarklet loads older answers automatically, stops after the 90-day boundary, and reads the exact timestamp of each answer from its question page.
+5. If Brainly blocks the worker, run `/answers sync 30 days` or choose another range in Slack. Drag the bookmarklet to your bookmarks bar, then click it once on your loaded Brainly profile. You never click “Show more” by hand. The bookmarklet loads older answers automatically, stops at the selected boundary, and reads the exact timestamp of each answer from its question page. Use `/answers sync 3 months` when you need the full three-month report.
 6. To check another member, any user runs `/answers check <member profile URL>` in Slack, opens the sync link it sends, drags the blue button, then opens that member's profile and clicks the bookmark. The answers save under that member's name; the checker's own linked profile is unchanged.
 7. Run `/answers week` to see your parsed activity during the last 7 days.
 8. Run `/answers leaderboard 2 weeks` to publish team progress during the last 14 days.
@@ -171,7 +171,8 @@ The server accesses only the public profile URL. It never signs in to Brainly or
 
 - `/answers tutorial` — open the complete automatic-sync and leaderboard tutorial.
 - `/answers link <profile URL>` — save a public Brainly profile for automatic parsing.
-- `/answers sync` — get a one-time link with the bookmarklet that pushes the visible count and dated answers to Supabase from your own browser.
+- `/answers sync [7 days|30 days|60 days|3 months]` — get a one-time link with a bookmarklet that loads and saves only the selected range. No range means 3 months.
+- `/answers sync 7 days|30 days|60 days|3 months` — choose how much history to load before using the bookmarklet. `/answers sync` defaults to 3 months.
 - `/answers check <profile URL>` — check another member's answers. Issues a one-time sync link for that member's profile; the answers save under the member's Slack row and your own linked profile is not changed. Available to every user.
 - `/answers` — show the latest lifetime account count from the latest sync.
 - `/answers week|2 weeks|month|2 months|3 months` — show progress for that period.
@@ -195,6 +196,6 @@ The health check returns `{ "ok": true }`. A bookmarklet sync request without a 
 
 `ambassadors` stores the Slack user, profile URL, latest count, sync timestamp, and compatibility token fields. `brainly_activities` stores deduplicated public dated answer activity and powers period calculations. `brainly_syncs` and `answer_logs` remain for compatibility with older deployments. Supabase Row Level Security is enabled on these tables, and only the server-side service-role key accesses them from the Edge Function.
 
-Period totals count dated activity records parsed from the public profile during the selected period. The worker may not capture all activity when Brainly blocks access, omits older cards, or a “Load more” control remains unavailable; the app reports no activity rather than inventing a count. The bookmarklet loads older answers automatically until the 90-day boundary, then sends the visible count and dated activity. For each answer it prefers the exact `answeredAt` timestamp read from the question page over the relative profile label, and the server validates the timestamp before writing. A normal sync updates the profile owner's row; a `/answers check` token carries `sync_target_profile_url` and saves under the profile owner's row instead, leaving the checker's row untouched. The server re-validates the token, profile URL, and count before writing.
+Period totals count dated activity records parsed from the public profile during the selected period. The worker may not capture all activity when Brainly blocks access, omits older cards, or a “Load more” control remains unavailable; the app reports no activity rather than inventing a count. The bookmarklet loads older answers automatically until the selected boundary. Manual sync choices are 7 days, 30 days, 60 days, or 3 months. A three-month sync is needed for a complete three-month report. For each answer it prefers the exact `answeredAt` timestamp read from the question page over the relative profile label, and the server validates the timestamp before writing. A normal sync updates the profile owner's row; a `/answers check` token carries `sync_target_profile_url` and saves under the profile owner's row instead, leaving the checker's row untouched. The server re-validates the token, profile URL, and count before writing.
 
 See [SECURITY.md](SECURITY.md) for private vulnerability reporting and operational guidance. This project is released under the [MIT License](LICENSE).

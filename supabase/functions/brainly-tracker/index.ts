@@ -130,7 +130,7 @@ async function saveActivities(row: any, profileUrl: string, activities: unknown,
     if (parsed.getTime() < Date.parse("2000-01-01T00:00:00Z") || parsed.getTime() > Date.now() + 86_400_000) return null;
     return parsed.toISOString();
   };
-  for (const item of activities.slice(0, 1000)) {
+  for (const item of activities.slice(0, 10000)) {
     if (!item || typeof item !== "object") continue;
     const record = item as Record<string, unknown>;
     const dateText = typeof record.dateText === "string" ? record.dateText : "";
@@ -157,37 +157,42 @@ async function saveActivities(row: any, profileUrl: string, activities: unknown,
   // relative-label estimate can never overwrite an exact timestamp.
   // Only rows that are new, or whose stored date is still an estimate being
   // upgraded by an exact timestamp in this sync, are sent to the upsert.
-  try {
-    const keys = payload.map((entry) => entry.activity_key);
-    const existing: any[] = await db(`brainly_activities?slack_id=eq.${encodeURIComponent(row.slack_id)}&activity_key=in.(${keys.join(",")})&select=activity_key,answered_at&limit=1000`);
-    const stored = new Map<string, string>();
-    for (const existingRow of existing || []) stored.set(existingRow.activity_key, existingRow.answered_at);
-    const filtered = payload.filter((entry) => {
-      const current = stored.get(entry.activity_key);
-      if (!current) return true;
-      const incomingExact = exactIso(entry.answered_at);
-      const incomingIsExact = entry._exact === true;
-      if (!incomingIsExact) return false;
-      return incomingExact !== null && new Date(incomingExact).getTime() !== new Date(current).getTime();
-    });
-    for (const entry of filtered) delete entry._exact;
-    if (!filtered.length) return payload.length;
-    await db("brainly_activities?on_conflict=slack_id,activity_key", {
-      method: "POST",
-      headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-      body: JSON.stringify(filtered),
-    });
-    return payload.length;
-  } catch {
-    // Fall through to the plain upsert below if the lookup is unavailable.
+  let processed = 0;
+  for (let offset = 0; offset < payload.length; offset += 500) {
+    const batch = payload.slice(offset, offset + 500);
+    try {
+      const keys = batch.map((entry) => entry.activity_key);
+      const existing: any[] = await db(`brainly_activities?slack_id=eq.${encodeURIComponent(row.slack_id)}&activity_key=in.(${keys.join(",")})&select=activity_key,answered_at&limit=500`);
+      const stored = new Map<string, string>();
+      for (const existingRow of existing || []) stored.set(existingRow.activity_key, existingRow.answered_at);
+      const filtered = batch.filter((entry) => {
+        const current = stored.get(entry.activity_key);
+        if (!current) return true;
+        const incomingExact = exactIso(entry.answered_at);
+        const incomingIsExact = entry._exact === true;
+        if (!incomingIsExact) return false;
+        return incomingExact !== null && new Date(incomingExact).getTime() !== new Date(current).getTime();
+      });
+      for (const entry of filtered) delete entry._exact;
+      if (filtered.length) {
+        await db("brainly_activities?on_conflict=slack_id,activity_key", {
+          method: "POST",
+          headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+          body: JSON.stringify(filtered),
+        });
+      }
+    } catch {
+      // If the existing-key lookup is unavailable, still save this batch.
+      for (const entry of batch) delete entry._exact;
+      await db("brainly_activities?on_conflict=slack_id,activity_key", {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify(batch),
+      });
+    }
+    processed += batch.length;
   }
-  for (const entry of payload) delete entry._exact;
-  await db("brainly_activities?on_conflict=slack_id,activity_key", {
-    method: "POST",
-    headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-    body: JSON.stringify(payload),
-  });
-  return payload.length;
+  return processed;
 }
 async function hashToken(token: string) {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
@@ -208,9 +213,9 @@ async function rowForToken(token: string) {
   const row = (await db(`ambassadors?sync_token_hash=eq.${encodeURIComponent(hash)}&select=*`))[0] || null;
   return row && row.sync_token_expires_at && Date.parse(row.sync_token_expires_at) > Date.now() ? row : null;
 }
-async function saveSync(row: any, url: string, count: number, name: string | null = null) {
+async function saveSync(row: any, url: string, count: number, name: string | null = null, syncDays = 90) {
   const syncedAt = nowIso();
-  await db(`ambassadors?slack_id=eq.${encodeURIComponent(row.slack_id)}`, { method: "PATCH", body: JSON.stringify({ profile_url: url, brainly_name: name, brainly_count: count, synced_at: syncedAt, sync_error: null, sync_token_hash: null, sync_token_expires_at: null, updated_at: syncedAt }) });
+  await db(`ambassadors?slack_id=eq.${encodeURIComponent(row.slack_id)}`, { method: "PATCH", body: JSON.stringify({ profile_url: url, brainly_name: name, brainly_count: count, synced_at: syncedAt, sync_days: syncDays, sync_error: null, sync_token_hash: null, sync_token_expires_at: null, updated_at: syncedAt }) });
   await db("brainly_syncs", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ slack_id: row.slack_id, profile_url: url, brainly_name: name, brainly_count: count, synced_at: syncedAt }) });
 }
 async function automaticSync() {
@@ -219,7 +224,7 @@ async function automaticSync() {
   for (const row of rows) {
     try {
       const parsed = await fetchBrainlyCount(row.profile_url);
-      await saveSync(row, row.profile_url, parsed.count, row.brainly_name || null);
+      await saveSync(row, row.profile_url, parsed.count, row.brainly_name || null, 90);
       results.push({ slack_id: row.slack_id, count: parsed.count, approximate: parsed.approximate, source: parsed.source, ok: true });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown sync error";
@@ -261,13 +266,30 @@ async function progress(days: number) {
   const end = new Date();
   const start = new Date(end.getTime() - days * 86400000);
   const rows = await db(`brainly_activities?answered_at=gte.${encodeURIComponent(start.toISOString())}&answered_at=lt.${encodeURIComponent(end.toISOString())}&select=slack_id,answered_at&order=slack_id,answered_at&limit=10000`);
-  const ambassadors = await db("ambassadors?select=slack_id,brainly_name,brainly_count&limit=500");
+  const ambassadors = await db("ambassadors?select=slack_id,brainly_name,brainly_count,sync_days,synced_at&limit=500");
   const profiles = new Map<string, any>(ambassadors.map((row: any) => [row.slack_id, row]));
   const grouped = new Map<string, any[]>();
   for (const row of rows) grouped.set(row.slack_id, [...(grouped.get(row.slack_id) || []), row]);
-  return [...grouped.entries()].map(([slack_id, activities]) => ({ slack_id, total: activities.length, has_baseline: true, brainly_name: profiles.get(slack_id)?.brainly_name || null, brainly_count: Number(profiles.get(slack_id)?.brainly_count || 0) })).sort((a, b) => b.total - a.total || b.brainly_count - a.brainly_count || a.slack_id.localeCompare(b.slack_id)).slice(0, 15);
+  return [...grouped.entries()].map(([slack_id, activities]) => { const profile = profiles.get(slack_id); const syncDays = profile?.sync_days ?? (profile?.synced_at ? 90 : 0); return { slack_id, total: activities.length, has_baseline: true, brainly_name: profile?.brainly_name || null, brainly_count: Number(profile?.brainly_count || 0), sync_days: Number(syncDays) }; }).sort((a, b) => b.total - a.total || b.brainly_count - a.brainly_count || a.slack_id.localeCompare(b.slack_id)).slice(0, 15);
 }
 function periodFor(parts: string[]) { return periods[parts.join(" ").toLowerCase()] || null; }
+function recommendedSyncDays(days: number) { return days <= 7 ? 7 : days <= 30 ? 30 : days <= 60 ? 60 : 90; }
+function coverageLabel(days: number) { return days >= 90 ? "3 months" : `${days} days`; }
+function syncPeriodFor(parts: string[]) {
+  if (!parts.length) return { days: 90, label: "3 months" };
+  const normalized = parts.join(" ").toLowerCase();
+  const aliases: Record<string, { days: number; label: string }> = {
+    week: { days: 7, label: "7 days" },
+    "7 days": { days: 7, label: "7 days" },
+    month: { days: 30, label: "30 days" },
+    "30 days": { days: 30, label: "30 days" },
+    "2 months": { days: 60, label: "60 days" },
+    "60 days": { days: 60, label: "60 days" },
+    "3 months": { days: 90, label: "3 months" },
+    "90 days": { days: 90, label: "3 months" },
+  };
+  return aliases[normalized] || null;
+}
 function ephemeral(text: string) { return { response_type: "ephemeral", text }; }
 async function slackVerify(req: Request, raw: string) {
   const timestamp = req.headers.get("x-slack-request-timestamp") || "0";
@@ -279,19 +301,20 @@ async function slackVerify(req: Request, raw: string) {
   return expected === req.headers.get("x-slack-signature");
 }
 function tutorialUrl() { return `${PUBLIC_APP_URL}/tutorial.html`; }
-function syncPage(row: any, token: string, expiresAt: string) {
+function syncPage(row: any, token: string, expiresAt: string, syncDays = 90) {
   const countText = row?.brainly_count === null || row?.brainly_count === undefined ? "No answers saved yet. This page will save them for you." : `Your saved answers: ${Number(row.brainly_count).toLocaleString()}`;
   const syncedText = row?.synced_at ? `Last updated ${escapeHtml(new Date(row.synced_at).toLocaleString())}.` : "Not updated yet.";
+  const syncLabel = syncDays === 90 ? "3 months" : `${syncDays} days`;
   const errorText = row?.sync_error ? `<p style="color:#8a1c1c">Last try hit a problem: ${escapeHtml(row.sync_error)}</p>` : "";
   const endpoint = `${FUNCTION_URL}/api/sync`;
-  const bookmarklet = `javascript:(()=>{const t=${JSON.stringify(token)},u=location.href.split(String.fromCharCode(35))[0],e=${JSON.stringify(endpoint)};const sleep=ms=>new Promise(r=>setTimeout(r,ms));const norm=x=>(x||'').replace(/\\u00a0/g,' ').replace(/\\s+/g,' ').trim();const ageDays=x=>{const t=norm(x).toLowerCase();let m=t.match(/(\\d{1,2})[.\\/-](\\d{1,2})[.\\/-](\\d{4})/);if(m){const a=Number(m[1]),b=Number(m[2]),y=Number(m[3]);let dd=a,mm=b;if(b>12&&12>=a){dd=b;mm=a}if(mm>=1&&12>=mm&&dd>=1&&31>=dd){const now=new Date();const d=new Date(Date.UTC(y,mm-1,dd,12));return Math.max(0,Math.floor((now-d)/864e5))}}if(/just now|today/.test(t))return 0;if(/yesterday/.test(t))return 1;m=t.match(/(\\d+)\\s+(second|minute|hour|day|week|month)s?\\s+ago/);if(m){const n=Number(m[1]),u=m[2];return u==='second'||u==='minute'||u==='hour'?0:u==='day'?n+0.5:u==='week'?n*7+3:n*30+15}m=t.match(/an?\\s+(second|minute|hour|day|week|month)\\s+ago/);if(m){const u=m[1];return u==='second'||u==='minute'||u==='hour'?0:u==='day'?1.5:u==='week'?10:45}m=t.match(/\\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\s+(\\d{1,2})/);if(m){const mon={jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11}[m[1]];const now=new Date();let d=new Date(now.getFullYear(),mon,Number(m[2]));if(d>now)d.setFullYear(now.getFullYear()-1);return Math.floor((now-d)/864e5)}return null};const datePat=/(just now|yesterday|today|\\d{1,2}[.\\/-]\\d{1,2}[.\\/-]\\d{4}|an?\\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?)\\s+ago|\\d+\\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?)\\s+ago|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\s+\\d{1,2}(?:,?\\s*\\d{4})?)/i;const cardDate=c=>{const h=c.querySelector('[data-testid="user_profile_content_header"]');if(h){const s=h.querySelector('.sg-breadcrumb-list__element span');const st=s?norm(s.textContent||''):'';if(st&&datePat.test(st))return st;const hm=norm(h.innerText||'').match(datePat);if(hm)return hm[0]}const m=norm(c.innerText||'').match(datePat);return m?m[0]:null};const past90=()=>{const items=[...document.querySelectorAll('[data-testid="user_profile_content_list_item"]')];if(!items.length)return false;const last=items[items.length-1];const d=cardDate(last);const a=d?ageDays(d):ageDays(last.innerText||last.textContent||'');return a!==null&&a>90};const findBtn=()=>{const tb=document.querySelector('[data-testid="user_profile_load_more_button"]');if(tb&&(tb.offsetParent!==null||tb.getClientRects().length>0))return tb;return [...document.querySelectorAll('button,a,[role=button]')].find(b=>{const x=norm(b.innerText||b.textContent||'');return /^(show|load)\\s+more$/i.test(x)&&b.offsetParent!==null})};const banner=msg=>{const d=document.getElementById('bt-sync-banner');if(d){d.textContent=msg;return}const n=document.createElement('div');n.id='bt-sync-banner';n.setAttribute('style','position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:2147483647;background:'+String.fromCharCode(35)+'1a6fc0;color:'+String.fromCharCode(35)+'fff;font:600 15px system-ui,sans-serif;padding:12px 20px;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.35)');n.textContent=msg;document.body.appendChild(n)};const readCount=()=>{const tab=norm((document.querySelector('[data-testid="profile_page_answers_tab"]')||{}).textContent||'');const tm=tab.match(/answers\\s+([\\d][\\d,. ]*?)\\s*([KMB])?$/i);const raw=tm?tm[1]:null;let count=null,approximate=false;const parse=v=>{const rm=v.trim().match(/^([\\d][\\d,. ]*?)\\s*([KMB])?$/i);if(!rm)return null;const n=Number(rm[1].replace(/[,. ]/g,''));const mult=rm[2]?{K:1e3,M:1e6,B:1e9}[rm[2].toUpperCase()]:1;return Number.isFinite(n)?{count:Math.round(n*mult),approximate:Boolean(rm[2])}:null};if(raw){const p=parse(raw);if(p){count=p.count;approximate=p.approximate}}if(count===null){const s=norm((document.body&&document.body.innerText)||'');const m=s.match(/\\banswers\\b\\s*[:\\-]?\\s*([\\d][\\d,. ]*)\\s*([KMB])?\\b/i);if(m){const p=parse(m[1]+' '+(m[2]||''));if(p){count=p.count;approximate=p.approximate}}}return{count,approximate}};const readActs=()=>{const acts=[];document.querySelectorAll('[data-testid="user_profile_content_list_item"]').forEach(c=>{const h=c.querySelector('[data-testid="user_profile_content_header"]');if(!h)return;const x=norm(c.innerText||'');if(!/\\banswered\\b/i.test(x))return;const a=h.querySelector('a[data-testid="user_profile_content_header_question_link"]'),href=(a&&a.getAttribute('href'))||'',qm=href.match(/\\/question\\/(\\d+)/),dt=cardDate(c);if(dt||qm)acts.push({text:x.slice(0,1800),dateText:dt,questionId:qm?qm[1]:null})});return acts};const profileUid=(()=>{const m=location.href.match(/\\/profile\\/(\\d+)/);return m?m[1]:null})();const profileNick=(()=>{const t=(document.title||'').match(/^(.+?)\\s*-\\s*brainly/i);return t?norm(t[1]):null})();const exactFromHtml=(html,uid,nick)=>{try{const s=String(html||'');const ki=s.indexOf('window.jsData.question');if(0>ki)return null;const bi=s.indexOf('{',ki);if(0>bi)return null;let depth=0,inStr=false,esc=false,end=-1;for(let i=bi;s.length>i;i++){const ch=s[i];if(esc){esc=false;continue}if(ch==='\\\\'){esc=true;continue}if(ch==='"'){inStr=!inStr;continue}if(inStr)continue;if(ch==='{')depth++;else if(ch==='}'){depth--;if(depth===0){end=i;break}}}if(0>end)return null;const obj=JSON.parse(s.slice(bi,end+1));const arr=obj&&obj.answers;if(!arr||!arr.length)return null;let pick=null;for(const a of arr){if(!a||!a.created)continue;if(uid&&a.userId!=null&&String(a.userId)===uid){pick=a;break}if(!pick&&nick&&a.user&&a.user.nick&&String(a.user.nick).toLowerCase()===String(nick).toLowerCase())pick=a}if(!pick&&!uid&&!nick&&arr.length===1&&arr[0]&&arr[0].created)pick=arr[0];return pick&&pick.created?pick.created:null}catch(e){return null}};const fetchExact=async(qid,uid,nick)=>{try{const ctl=('AbortController' in window)?new AbortController():null;const to=ctl?setTimeout(()=>ctl.abort(),15000):null;const init={credentials:'include',headers:{Accept:'text/html'}};if(ctl)init.signal=ctl.signal;const r=await fetch(location.origin+'/question/'+qid,init);if(to)clearTimeout(to);if(!r.ok)return null;return exactFromHtml(await r.text(),uid,nick)}catch(e){return null}};const enrichActs=async(acts,uid,nick,done)=>{const todo=acts.filter(a=>a.questionId);let idx=0,doneN=0;const worker=async()=>{while(todo.length>idx){const a=todo[idx++];const ex=await fetchExact(a.questionId,uid,nick);if(ex)a.answeredAt=ex;doneN++;if(done)done(doneN,todo.length)}};const pool=[];const conc=Math.min(4,todo.length);for(let k=0;conc>k;k++)pool.push(worker());await Promise.all(pool);return acts};(async()=>{try{banner('Updating your answers...');let clicks=0,stale=0,prev=-1;while(60>clicks){if(past90())break;const b=findBtn();if(!b)break;b.scrollIntoView({block:'center'});b.click();clicks++;banner('Loading more answers... ('+clicks+' loaded)');await sleep(1200);const after=document.querySelectorAll('[data-testid="user_profile_content_list_item"]').length;if(after>prev)stale=0;else stale++;prev=after;if(stale>=2||past90())break}await sleep(600);const{count,approximate}=readCount();if(count===null||!Number.isSafeInteger(count)){banner('We could not see your answer count yet. Wait for your profile to fully load, then click the bookmark again.');await sleep(4000);const d=document.getElementById('bt-sync-banner');if(d)d.remove();return}const acts=readActs();await enrichActs(acts,profileUid,profileNick,(dN,tot)=>banner('Checking the exact date of each answer... ('+dN+' of '+tot+')'));const r=await fetch(e,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t,profileUrl:u,count,approximate,activities:acts})});const j=await r.json().catch(()=>({}));banner(j.message||j.error||'Done! Your answers are saved.');await sleep(4500);const d=document.getElementById('bt-sync-banner');if(d)d.remove()}catch(err){banner('Sync hit a problem. Please click the bookmark again.');await sleep(4000);const d=document.getElementById('bt-sync-banner');if(d)d.remove()}})()})()`;
-  return `<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker Sync</title><style>body{font:16px system-ui;max-width:680px;margin:40px auto;padding:0 20px;line-height:1.6;background:#f2f5f8;color:#1c2530}.card{background:#fff;border-radius:18px;padding:28px 30px;box-shadow:0 8px 30px #1c253018}h1{margin-top:0;color:#155e9e}a{color:#155e9e;font-weight:700}a.btn{display:inline-block;background:#1a6fc0;color:#fff;padding:12px 18px;border-radius:7px;text-decoration:none}.note{background:#e9f1f8;border-radius:10px;padding:12px 16px}</style><div class="card"><h1>Update your answers</h1><p>${countText}</p><p>${syncedText}</p>${errorText}<p>Almost there! Just 3 quick steps:</p><ol><li><strong>Drag</strong> the blue button below to your bookmarks bar (at the top of your browser).</li><li><strong>Open</strong> your Brainly profile page and wait for it to load.</li><li><strong>Click</strong> the bookmark you just saved. It loads more answers and syncs by itself - no need to click "Show more" yourself.</li></ol><p>That is it - we will save your answers for you. No typing needed.</p><p><a class="btn" href="${escapeHtml(bookmarklet)}">Update my answers</a></p><p class="note">This link works for 30 minutes. It only looks at your public profile page - it never asks for your password.</p><p><a href="${escapeHtml(tutorialUrl())}">See the easy guide</a></p></div>`;
+  const bookmarklet = `javascript:(()=>{const t=${JSON.stringify(token)},u=location.href.split(String.fromCharCode(35))[0],e=${JSON.stringify(endpoint)},sd=${Number(syncDays)};const sleep=ms=>new Promise(r=>setTimeout(r,ms));const norm=x=>(x||'').replace(/\\u00a0/g,' ').replace(/\\s+/g,' ').trim();const ageDays=x=>{const t=norm(x).toLowerCase();let m=t.match(/(\\d{1,2})[.\\/-](\\d{1,2})[.\\/-](\\d{4})/);if(m){const a=Number(m[1]),b=Number(m[2]),y=Number(m[3]);let dd=a,mm=b;if(b>12&&12>=a){dd=b;mm=a}if(mm>=1&&12>=mm&&dd>=1&&31>=dd){const now=new Date();const d=new Date(Date.UTC(y,mm-1,dd,12));return Math.max(0,Math.floor((now-d)/864e5))}}if(/just now|today/.test(t))return 0;if(/yesterday/.test(t))return 1;m=t.match(/(\\d+)\\s+(second|minute|hour|day|week|month)s?\\s+ago/);if(m){const n=Number(m[1]),u=m[2];return u==='second'||u==='minute'||u==='hour'?0:u==='day'?n+0.5:u==='week'?n*7+3:n*30+15}m=t.match(/an?\\s+(second|minute|hour|day|week|month)\\s+ago/);if(m){const u=m[1];return u==='second'||u==='minute'||u==='hour'?0:u==='day'?1.5:u==='week'?10:45}m=t.match(/\\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\s+(\\d{1,2})/);if(m){const mon={jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11}[m[1]];const now=new Date();let d=new Date(now.getFullYear(),mon,Number(m[2]));if(d>now)d.setFullYear(now.getFullYear()-1);return Math.floor((now-d)/864e5)}return null};const datePat=/(just now|yesterday|today|\\d{1,2}[.\\/-]\\d{1,2}[.\\/-]\\d{4}|an?\\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?)\\s+ago|\\d+\\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?)\\s+ago|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\s+\\d{1,2}(?:,?\\s*\\d{4})?)/i;const cardDate=c=>{const h=c.querySelector('[data-testid="user_profile_content_header"]');if(h){const s=h.querySelector('.sg-breadcrumb-list__element span');const st=s?norm(s.textContent||''):'';if(st&&datePat.test(st))return st;const hm=norm(h.innerText||'').match(datePat);if(hm)return hm[0]}const m=norm(c.innerText||'').match(datePat);return m?m[0]:null};const pastLimit=()=>{const items=[...document.querySelectorAll('[data-testid="user_profile_content_list_item"]')];if(!items.length)return false;const last=items[items.length-1];const d=cardDate(last);const a=d?ageDays(d):ageDays(last.innerText||last.textContent||'');return a!==null&&a>sd};const findBtn=()=>{const tb=document.querySelector('[data-testid="user_profile_load_more_button"]');if(tb&&(tb.offsetParent!==null||tb.getClientRects().length>0))return tb;return [...document.querySelectorAll('button,a,[role=button]')].find(b=>{const x=norm(b.innerText||b.textContent||'');return /^(show|load)\\s+more$/i.test(x)&&b.offsetParent!==null})};const banner=msg=>{const d=document.getElementById('bt-sync-banner');if(d){d.textContent=msg;return}const n=document.createElement('div');n.id='bt-sync-banner';n.setAttribute('style','position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:2147483647;background:'+String.fromCharCode(35)+'1a6fc0;color:'+String.fromCharCode(35)+'fff;font:600 15px system-ui,sans-serif;padding:12px 20px;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.35)');n.textContent=msg;document.body.appendChild(n)};const readCount=()=>{const tab=norm((document.querySelector('[data-testid="profile_page_answers_tab"]')||{}).textContent||'');const tm=tab.match(/answers\\s+([\\d][\\d,. ]*?)\\s*([KMB])?$/i);const raw=tm?tm[1]:null;let count=null,approximate=false;const parse=v=>{const rm=v.trim().match(/^([\\d][\\d,. ]*?)\\s*([KMB])?$/i);if(!rm)return null;const n=Number(rm[1].replace(/[,. ]/g,''));const mult=rm[2]?{K:1e3,M:1e6,B:1e9}[rm[2].toUpperCase()]:1;return Number.isFinite(n)?{count:Math.round(n*mult),approximate:Boolean(rm[2])}:null};if(raw){const p=parse(raw);if(p){count=p.count;approximate=p.approximate}}if(count===null){const s=norm((document.body&&document.body.innerText)||'');const m=s.match(/\\banswers\\b\\s*[:\\-]?\\s*([\\d][\\d,. ]*)\\s*([KMB])?\\b/i);if(m){const p=parse(m[1]+' '+(m[2]||''));if(p){count=p.count;approximate=p.approximate}}}return{count,approximate}};const readActs=()=>{const acts=[];document.querySelectorAll('[data-testid="user_profile_content_list_item"]').forEach(c=>{const h=c.querySelector('[data-testid="user_profile_content_header"]');if(!h)return;const x=norm(c.innerText||'');if(!/\\banswered\\b/i.test(x))return;const a=h.querySelector('a[data-testid="user_profile_content_header_question_link"]'),href=(a&&a.getAttribute('href'))||'',qm=href.match(/\\/question\\/(\\d+)/),dt=cardDate(c);if(dt||qm)acts.push({text:x.slice(0,1800),dateText:dt,questionId:qm?qm[1]:null})});return acts};const profileUid=(()=>{const m=location.href.match(/\\/profile\\/(\\d+)/);return m?m[1]:null})();const profileNick=(()=>{const t=(document.title||'').match(/^(.+?)\\s*-\\s*brainly/i);return t?norm(t[1]):null})();const exactFromHtml=(html,uid,nick)=>{try{const s=String(html||'');const ki=s.indexOf('window.jsData.question');if(0>ki)return null;const bi=s.indexOf('{',ki);if(0>bi)return null;let depth=0,inStr=false,esc=false,end=-1;for(let i=bi;s.length>i;i++){const ch=s[i];if(esc){esc=false;continue}if(ch==='\\\\'){esc=true;continue}if(ch==='"'){inStr=!inStr;continue}if(inStr)continue;if(ch==='{')depth++;else if(ch==='}'){depth--;if(depth===0){end=i;break}}}if(0>end)return null;const obj=JSON.parse(s.slice(bi,end+1));const arr=obj&&obj.answers;if(!arr||!arr.length)return null;let pick=null;for(const a of arr){if(!a||!a.created)continue;if(uid&&a.userId!=null&&String(a.userId)===uid){pick=a;break}if(!pick&&nick&&a.user&&a.user.nick&&String(a.user.nick).toLowerCase()===String(nick).toLowerCase())pick=a}if(!pick&&!uid&&!nick&&arr.length===1&&arr[0]&&arr[0].created)pick=arr[0];return pick&&pick.created?pick.created:null}catch(e){return null}};const fetchExact=async(qid,uid,nick)=>{try{const ctl=('AbortController' in window)?new AbortController():null;const to=ctl?setTimeout(()=>ctl.abort(),15000):null;const init={credentials:'include',headers:{Accept:'text/html'}};if(ctl)init.signal=ctl.signal;const r=await fetch(location.origin+'/question/'+qid,init);if(to)clearTimeout(to);if(!r.ok)return null;return exactFromHtml(await r.text(),uid,nick)}catch(e){return null}};const enrichActs=async(acts,uid,nick,done)=>{const todo=acts.filter(a=>a.questionId);let idx=0,doneN=0;const worker=async()=>{while(todo.length>idx){const a=todo[idx++];const ex=await fetchExact(a.questionId,uid,nick);if(ex)a.answeredAt=ex;doneN++;if(done)done(doneN,todo.length)}};const pool=[];const conc=Math.min(4,todo.length);for(let k=0;conc>k;k++)pool.push(worker());await Promise.all(pool);return acts};(async()=>{try{banner('Updating your answers...');let clicks=0,stale=0,prev=-1;while(10000>clicks){if(pastLimit())break;const b=findBtn();if(!b)break;b.scrollIntoView({block:'center'});b.click();clicks++;banner('Loading more answers... ('+clicks+' loaded)');await sleep(1200);const after=document.querySelectorAll('[data-testid="user_profile_content_list_item"]').length;if(after>prev)stale=0;else stale++;prev=after;if(stale>=2||pastLimit())break}await sleep(600);const{count,approximate}=readCount();if(count===null||!Number.isSafeInteger(count)){banner('We could not see your answer count yet. Wait for your profile to fully load, then click the bookmark again.');await sleep(4000);const d=document.getElementById('bt-sync-banner');if(d)d.remove();return}const acts=readActs();await enrichActs(acts,profileUid,profileNick,(dN,tot)=>banner('Checking the exact date of each answer... ('+dN+' of '+tot+')'));const r=await fetch(e,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t,profileUrl:u,count,approximate,syncDays:sd,activities:acts})});const j=await r.json().catch(()=>({}));banner(j.message||j.error||'Done! Your answers are saved.');await sleep(4500);const d=document.getElementById('bt-sync-banner');if(d)d.remove()}catch(err){banner('Sync hit a problem. Please click the bookmark again.');await sleep(4000);const d=document.getElementById('bt-sync-banner');if(d)d.remove()}})()})()`;
+  return `<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker Sync</title><style>body{font:16px system-ui;max-width:680px;margin:40px auto;padding:0 20px;line-height:1.6;background:#f2f5f8;color:#1c2530}.card{background:#fff;border-radius:18px;padding:28px 30px;box-shadow:0 8px 30px #1c253018}h1{margin-top:0;color:#155e9e}a{color:#155e9e;font-weight:700}a.btn{display:inline-block;background:#1a6fc0;color:#fff;padding:12px 18px;border-radius:7px;text-decoration:none}.note{background:#e9f1f8;border-radius:10px;padding:12px 16px}</style><div class="card"><h1>Update your answers</h1><p>${countText}</p><p>${syncedText}</p>${errorText}<p>Sync range for this button: <strong>${syncLabel}</strong>.</p><p>Almost there! Just 3 quick steps:</p><ol><li><strong>Drag</strong> the blue button below to your bookmarks bar (at the top of your browser).</li><li><strong>Open</strong> your Brainly profile page and wait for it to load.</li><li><strong>Click</strong> the bookmark you just saved. It loads more answers and syncs by itself - no need to click "Show more" yourself.</li></ol><p>That is it - we will save your answers for you. No typing needed.</p><p><a class="btn" href="${escapeHtml(bookmarklet)}">Update my answers</a></p><p class="note">This link works for 30 minutes. It only looks at your public profile page - it never asks for your password.</p><p><a href="${escapeHtml(tutorialUrl())}">See the easy guide</a></p></div>`;
 }
 async function commandResponse(command: Record<string, string>) {
   const userId = command.user_id;
   const args = (command.text || "").trim().split(/\s+/).filter(Boolean);
   const sub = (args[0] || "").toLowerCase();
-  if (sub === "help") return ephemeral(`*Brainly Tracker - what you can do*\n\n- First time? Send your profile: \`/answers link <your Brainly profile link>\`\n- Update your answers now: \`/answers sync\`\n- See your latest count: \`/answers\`\n- Answers this week or month: \`/answers week\` or \`/answers month\`\n- Team ranking: \`/answers leaderboard\`\n\nEasy guide: ${tutorialUrl()}`);
+  if (sub === "help") return ephemeral(`*Brainly Tracker - what you can do*\n\n- First time? Send your profile: \`/answers link <your Brainly profile link>\`\n- Update your answers now: \`/answers sync [7 days|30 days|60 days|3 months]\`\n- See your latest count: \`/answers\`\n- Answers this week or month: \`/answers week\` or \`/answers month\`\n- Team ranking: \`/answers leaderboard\`\n\nEasy guide: ${tutorialUrl()}`);
   if (sub === "tutorial") return ephemeral(`Here is the easy guide: ${tutorialUrl()}`);
   if (sub === "link") {
     const url = cleanBrainlyUrl(args[1] || "");
@@ -314,22 +337,30 @@ async function commandResponse(command: Record<string, string>) {
   }
   if (sub === "sync") {
     if (!await userRow(userId)) throw new Error("First, send me your Brainly profile link like this:\n/answers link https://brainly.ph/app/profile/44277290");
+    const requestedPeriod = syncPeriodFor(args.slice(1));
+    if (!requestedPeriod) return ephemeral("Choose a sync range: \`/answers sync 7 days\`, \`/answers sync 30 days\`, \`/answers sync 60 days\`, or \`/answers sync 3 months\`.");
     const issued = await issueToken(userId);
-    const link = `${PUBLIC_APP_URL}/sync.html?token=${encodeURIComponent(issued.token)}`;
-    return ephemeral(`Almost done!\n\n1. Tap this link (good for 30 minutes): ${link}\n2. Drag the blue button to your bookmarks bar\n3. Open your Brainly profile and click that bookmark - it loads more answers and syncs by itself\n\nYour answers will update everywhere.`);
+    const link = `${PUBLIC_APP_URL}/sync.html?token=${encodeURIComponent(issued.token)}&period=${encodeURIComponent(requestedPeriod.label)}`;
+    return ephemeral(`Almost done! Sync range: *${requestedPeriod.label}*.\n\n1. Tap this link (good for 30 minutes): ${link}\n2. Drag the blue button to your bookmarks bar\n3. Open your Brainly profile and click that bookmark - it loads only the selected range and syncs by itself\n\nYour answers will update everywhere.`);
   }
   if (sub === "leaderboard") {
     const p = periodFor(args.slice(1)) || periods.week;
     const rows = await progress(p.days);
     if (!rows.length) return { response_type: "in_channel", text: `No answers recorded for ${p.label} yet. Be the first - type \`/answers sync\` to add yours.` };
     if (rows.length === 1 && rows[0].slack_id === userId) return { response_type: "in_channel", text: `You are the only one on the board for ${p.label} so far. Invite a teammate to try \`/answers sync\`.` };
-    return { response_type: "in_channel", text: `*Team ranking — ${p.label}*\n${rows.map((r, i) => `${i + 1}. ${r.brainly_name ? `*${r.brainly_name}*` : `<@${r.slack_id}>`} — *${r.total.toLocaleString()}* answers`).join("\n")}\n_Tip: update at the start and end of the period for a fair count._` };
+    const partial = rows.some((r) => Number(r.sync_days || 0) < p.days);
+    const coverageNote = partial ? "\n_Some members have not synced the full requested period yet._" : "";
+    return { response_type: "in_channel", text: `*Team ranking — ${p.label}*\n${rows.map((r, i) => `${i + 1}. ${r.brainly_name ? `*${r.brainly_name}*` : `<@${r.slack_id}>`} — *${r.total.toLocaleString()}* answers`).join("\n")}\n_Tip: update at the start and end of the period for a fair count._${coverageNote}` };
   }
   const p = periodFor(args);
   if (p) {
     const rows = await progress(p.days);
     const row = rows.find((r) => r.slack_id === userId);
     if (!row) return ephemeral(`No answers found for you in ${p.label} yet.\nTry updating now: \`/answers sync\``);
+    if (Number(row.sync_days || 0) < p.days) {
+      const needed = recommendedSyncDays(p.days);
+      return ephemeral(`Your saved activity currently covers only *${coverageLabel(Number(row.sync_days || 0))}*.\nI cannot give a complete report for ${p.label} yet. Run \`/answers sync ${needed} days\` first, then try again.`);
+    }
     return ephemeral(`You made *${row.total.toLocaleString()}* answers in ${p.label}.\nTotal so far: *${row.brainly_count.toLocaleString()}*`);
   }
   const row = await userRow(userId);
@@ -354,7 +385,8 @@ Deno.serve(async (req) => {
     if (req.method === "GET" && url.pathname.endsWith("/tutorial")) return html(`<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker Tutorial</title><style>body{font:16px system-ui;background:#f2f5f8;color:#1c2530;margin:0;line-height:1.6}.wrap{max-width:820px;margin:0 auto;padding:48px 22px}.card{background:white;border-radius:18px;padding:28px 30px;box-shadow:0 8px 30px #1c253018}h1{margin-top:0;color:#155e9e}h2{margin-top:28px}code{background:#e9f1f8;padding:3px 6px;border-radius:5px}a{color:#155e9e;font-weight:700}</style><div class="wrap"><div class="card"><h1>Easy guide</h1><p>Step 1: In Slack, type <code>/answers link</code> and paste your Brainly profile link. Example: <code>/answers link https://brainly.ph/app/profile/44277290</code></p><p>Step 2: We update your answers automatically. Nothing for you to do.</p><p>Step 3: If Slack sends you a link, tap it, drag the blue button to your bookmarks bar, open your Brainly profile, and click the bookmark.</p><h2>Check your answers</h2><p>Type <code>/answers</code> for your total, <code>/answers week</code> for this week, or <code>/answers leaderboard</code> for the team ranking.</p><p>We never ask for your Brainly password.</p><p><a href="${escapeHtml(PUBLIC_APP_URL)}">Back to start</a></p></div></div>`);
     if (req.method === "GET" && url.pathname.endsWith("/sync")) {
       const row = await rowForToken(url.searchParams.get("token") || "");
-      return row ? html(syncPage(row, url.searchParams.get("token")!, row.sync_token_expires_at)) : html("<h1 style=\"font-family:system-ui\">This link has expired</h1><p style=\"font-family:system-ui\">Go back to Slack and type <b>/answers sync</b> to get a fresh link.</p>", 410);
+      const requestedPeriod = syncPeriodFor((url.searchParams.get("period") || "").split(/\s+/).filter(Boolean)) || { days: 90, label: "3 months" };
+      return row ? html(syncPage(row, url.searchParams.get("token")!, row.sync_token_expires_at, requestedPeriod.days)) : html("<h1 style=\"font-family:system-ui\">This link has expired</h1><p style=\"font-family:system-ui\">Go back to Slack and type <b>/answers sync</b> to get a fresh link.</p>", 410);
     }
     if (req.method === "POST" && url.pathname.endsWith("/api/sync")) {
       const cors = { "Access-Control-Allow-Origin": "*" };
@@ -377,10 +409,11 @@ Deno.serve(async (req) => {
       }
       if (!Number.isSafeInteger(body.count) || body.count < 0) return json({ error: "We could not read your answer count. Please load your profile fully and click again." }, 400, cors);
       const capturedAt = nowIso();
-      await saveSync(ownerRow, profileUrl, body.count, typeof body.name === "string" ? body.name.slice(0, 100) : ownerRow.brainly_name || null);
+      const syncDays = [7, 30, 60, 90].includes(body.syncDays) ? Number(body.syncDays) : 90;
+      await saveSync(ownerRow, profileUrl, body.count, typeof body.name === "string" ? body.name.slice(0, 100) : ownerRow.brainly_name || null, syncDays);
       const savedActivities = await saveActivities(ownerRow, profileUrl, body.activities, capturedAt).catch(() => 0);
       const ownerLabel = checkingForOther ? ` for ${ownerRow.brainly_name || "that member"}` : "";
-      await sendSlackMessage(ownerRow.slack_id, `Synced! You now have ${Number(body.count).toLocaleString()} Brainly answers.${savedActivities ? ` I also saved ${savedActivities} recent answer(s) for your week/month counts.` : ""} Type /answers in Slack anytime to check. Made more answers later? Run /answers sync for a fresh button.`).catch(() => {});
+      await sendSlackMessage(ownerRow.slack_id, `Synced ${coverageLabel(syncDays)} of answers. You now have ${Number(body.count).toLocaleString()} Brainly answers.${savedActivities ? ` I also saved ${savedActivities} recent answer(s) for your week/month counts.` : ""} Type /answers in Slack anytime to check. Made more answers later? Run /answers sync for a fresh button.`).catch(() => {});
       if (checkingForOther) await sendSlackMessage(row.slack_id, `Checked${ownerLabel}: ${Number(body.count).toLocaleString()} Brainly answers.${savedActivities ? ` Saved ${savedActivities} recent answer(s) for week/month counts.` : ""} Your own linked profile was not changed.`).catch(() => {});
       return json({ ok: true, message: checkingForOther ? `Done! ${Number(body.count).toLocaleString()} answers saved${ownerLabel}.${savedActivities ? ` We also saved ${savedActivities} recent answers.` : ""} Your own profile was not changed.` : `Done! You now have ${Number(body.count).toLocaleString()} answers saved.${savedActivities ? ` We also saved ${savedActivities} recent answers.` : ""} Check Slack, your phone, or PC - they all show the same number now.` }, 200, cors);
     }

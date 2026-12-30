@@ -10,7 +10,7 @@ const headers = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, "
 
 const NAV_TIMEOUT_MS = 60_000;
 const CONTENT_WAIT_MS = 90_000;
-const MAX_LOAD_MORE_CLICKS = 12;
+const MAX_LOAD_MORE_CLICKS = 10000;
 const MIN_AGE_DAYS = 90;
 // Headed mode (under Xvfb on GitHub Actions) presents far fewer automation
 // signals than headless Chromium, so Cloudflare is much more likely to let

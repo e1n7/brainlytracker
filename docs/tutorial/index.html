@@ -30,12 +30,12 @@
       <ol>
         <li><strong>Drag</strong> the blue button to your bookmarks bar (at the top of your browser).</li>
         <li><strong>Open</strong> your Brainly profile page and wait for it to load.</li>
-        <li><strong>Click</strong> the bookmark you just saved, once. <strong>You do not need to click "Show more" yourself.</strong> The bookmark clicks it for you, loads older answers automatically, and stops after 3 months of answers.</li>
+        <li><strong>Click</strong> the bookmark you just saved, once. <strong>You do not need to click "Show more" yourself.</strong> The bookmark loads older answers automatically and stops at the range you chose.</li>
       </ol>
-      <p>Done! No typing and no manual "Show more" clicks needed - the bookmark loads more answers by itself, reads the exact date of each answer, syncs, and confirms in Slack. See <a href="../sync.html">the sync page</a> if you get stuck.</p>
+      <p>Done! No typing and no manual "Show more" clicks needed - the bookmark loads more answers by itself, reads the exact date of each answer, syncs, and confirms in Slack. See <a href="../sync.html">the sync page</a> if you get stuck.</p><h2>Choose the sync range</h2><p>When you need a manual sync, choose how much of your answer history to load:</p><ul><li><code>/answers sync 7 days</code> - recent answers only</li><li><code>/answers sync 30 days</code> - this month</li><li><code>/answers sync 60 days</code> - the last two months</li><li><code>/answers sync 3 months</code> - the full progress period</li></ul><p>If you type <code>/answers sync</code> without a range, it uses 3 months. A shorter sync is faster, but run the 3-month option when you need the complete three-month report.</p><p>If you ask for a longer report than your saved sync covers, Slack will tell you which range to sync before it shows a result. For example, a 2-week report after a 7-day sync will ask you to run a longer sync first.</p>
       <h2>Why the counts are accurate now</h2>
       <p>Brainly shows labels like "1 week ago" or "3 days ago". Those labels are only approximate. So the bookmark also reads the <strong>exact answer date</strong> from each question page and saves that date. That is what keeps your week, month, and 3-month counts correct. The label is only a fallback if the exact date cannot be read.</p>
-      <h2>New feature - Check another member's answers</h2>
+      <h2>Check another member's answers</h2>
       <p>Any user can check another member. You do not need to be an admin.</p>
       <p>In Slack, type:</p>
       <pre><code>/answers check https://brainly.ph/app/profile/44277290</code></pre>
@@ -49,6 +49,8 @@
       <h2>Check your answers anytime</h2>
       <ul>
         <li><code>/answers</code> - your total answers</li>
+        <li><code>/answers sync 7 days</code>, <code>30 days</code>, <code>60 days</code>, or <code>3 months</code> - choose the history range before a manual sync</li>
+        <li><code>/answers sync</code> - manual sync using the 3-month default</li>
         <li><code>/answers week</code> - answers this week</li>
         <li><code>/answers 2 weeks</code> - answers in the last 2 weeks</li>
         <li><code>/answers month</code> - answers this month</li>
