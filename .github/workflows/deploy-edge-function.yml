@@ -20,7 +20,7 @@ jobs:
           fi
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 2.39.2
       - name: Deploy brainly-tracker function
         run: |
           set -euo pipefail
