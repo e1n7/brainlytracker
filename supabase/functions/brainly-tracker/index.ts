@@ -324,20 +324,14 @@ async function commandResponse(command: Record<string, string>) {
   const userId = command.user_id;
   const args = (command.text || "").trim().split(/\s+/).filter(Boolean);
   const sub = (args[0] || "").toLowerCase();
-  if (sub === "help") return ephemeral(`*Brainly Tracker - what you can do*\n\n- First time? Send your profile: \`/answers link <your Brainly profile link>\`\n- Check another profile without replacing yours: \`/answers link <other Brainly profile link>\`\n- If an old link replaced yours, restore it: \`/answers link own <your Brainly profile link>\`\n- Update your answers now: \`/answers sync [7 days|30 days|60 days|3 months]\`\n- See your latest count: \`/answers\`\n- Answers this week or month: \`/answers week\` or \`/answers month\`\n- Team ranking: \`/answers leaderboard\`\n\nEasy guide: ${tutorialUrl()}`);
+  if (sub === "help") return ephemeral(`*Brainly Tracker - what you can do*\n\n- First time or switching back? Send your profile: \`/answers link <your Brainly profile link>\`\n- Check another profile without replacing yours: \`/answers check <other Brainly profile link>\`\n- Update your answers now: \`/answers sync [7 days|30 days|60 days|3 months]\`\n- See your latest count: \`/answers\`\n- Answers this week or month: \`/answers week\` or \`/answers month\`\n- Team ranking: \`/answers leaderboard\`\n\nEasy guide: ${tutorialUrl()}`);
   if (sub === "tutorial") return ephemeral(`Here is the easy guide: ${tutorialUrl()}`);
   if (sub === "link") {
-    const claimOwn = (args[1] || "").toLowerCase() === "own";
-    const url = cleanBrainlyUrl(claimOwn ? (args[2] || "") : (args[1] || ""));
+    const url = cleanBrainlyUrl(args[1] || "");
     const current = await userRow(userId);
-    if (!claimOwn && current?.profile_url && normalizeProfileUrl(current.profile_url) !== normalizeProfileUrl(url)) {
-      const issued = await issueToken(userId, url);
-      const link = `${PUBLIC_APP_URL}/sync.html?token=${encodeURIComponent(issued.token)}`;
-      return ephemeral(`Your own profile is already linked, so I did not replace it. This is a read-only check for the other profile and its result will not be saved under your name.\n\n1. Tap this link (good for 30 minutes): ${link}\n2. Drag the blue button to your bookmarks bar\n3. Open the other Brainly profile and click the bookmark - the count will be sent back to you\n\nTo sync your own account later, use /answers sync.`);
-    }
     const changedProfile = await resetLinkedProfile(userId, url);
     await db("ambassadors", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ slack_id: userId, profile_url: url, ...(changedProfile ? { brainly_name: null, brainly_count: null, synced_at: null, sync_days: null, sync_error: null, sync_token_hash: null, sync_token_expires_at: null, sync_target_profile_url: null } : {}), updated_at: nowIso() }) });
-    return ephemeral(`${claimOwn ? "Saved as your own profile" : "Saved"}! We will update your answers automatically. Want to update right now? Type \`/answers sync\`.`);
+    return ephemeral(`Saved! We will update this as your linked profile. Want to update right now? Type \`/answers sync\`.`);
   }
   if (sub === "check") {
     const targetUrl = cleanBrainlyUrl(args[1] || "");
