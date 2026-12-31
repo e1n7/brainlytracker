@@ -218,6 +218,12 @@ async function saveSync(row: any, url: string, count: number, name: string | nul
   await db(`ambassadors?slack_id=eq.${encodeURIComponent(row.slack_id)}`, { method: "PATCH", body: JSON.stringify({ profile_url: url, brainly_name: name, brainly_count: count, synced_at: syncedAt, sync_days: syncDays, sync_error: null, sync_token_hash: null, sync_token_expires_at: null, updated_at: syncedAt }) });
   await db("brainly_syncs", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ slack_id: row.slack_id, profile_url: url, brainly_name: name, brainly_count: count, synced_at: syncedAt }) });
 }
+async function resetLinkedProfile(slackId: string, profileUrl: string) {
+  const current = await userRow(slackId);
+  if (!current || normalizeProfileUrl(current.profile_url || "") === normalizeProfileUrl(profileUrl)) return false;
+  await db(`brainly_activities?slack_id=eq.${encodeURIComponent(slackId)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+  return true;
+}
 async function automaticSync() {
   const rows = await db("ambassadors?profile_url=not.is.null&select=slack_id,profile_url,brainly_name&order=slack_id&limit=500");
   const results = [];
@@ -265,11 +271,15 @@ const periods: Record<string, { days: number; label: string }> = { week: { days:
 async function progress(days: number) {
   const end = new Date();
   const start = new Date(end.getTime() - days * 86400000);
-  const rows = await db(`brainly_activities?answered_at=gte.${encodeURIComponent(start.toISOString())}&answered_at=lt.${encodeURIComponent(end.toISOString())}&select=slack_id,answered_at&order=slack_id,answered_at&limit=10000`);
+  const rows = await db(`brainly_activities?answered_at=gte.${encodeURIComponent(start.toISOString())}&answered_at=lt.${encodeURIComponent(end.toISOString())}&select=slack_id,profile_url,answered_at&order=slack_id,answered_at&limit=10000`);
   const ambassadors = await db("ambassadors?select=slack_id,brainly_name,brainly_count,sync_days,synced_at&limit=500");
   const profiles = new Map<string, any>(ambassadors.map((row: any) => [row.slack_id, row]));
   const grouped = new Map<string, any[]>();
-  for (const row of rows) grouped.set(row.slack_id, [...(grouped.get(row.slack_id) || []), row]);
+  for (const row of rows) {
+    const profile = profiles.get(row.slack_id);
+    if (!profile?.profile_url || normalizeProfileUrl(row.profile_url || "") !== normalizeProfileUrl(profile.profile_url)) continue;
+    grouped.set(row.slack_id, [...(grouped.get(row.slack_id) || []), row]);
+  }
   return [...grouped.entries()].map(([slack_id, activities]) => { const profile = profiles.get(slack_id); const syncDays = profile?.sync_days ?? (profile?.synced_at ? 90 : 0); return { slack_id, total: activities.length, has_baseline: true, brainly_name: profile?.brainly_name || null, brainly_count: Number(profile?.brainly_count || 0), sync_days: Number(syncDays) }; }).sort((a, b) => b.total - a.total || b.brainly_count - a.brainly_count || a.slack_id.localeCompare(b.slack_id)).slice(0, 15);
 }
 function periodFor(parts: string[]) { return periods[parts.join(" ").toLowerCase()] || null; }
@@ -325,7 +335,8 @@ async function commandResponse(command: Record<string, string>) {
       const link = `${PUBLIC_APP_URL}/sync.html?token=${encodeURIComponent(issued.token)}`;
       return ephemeral(`Your own profile is already linked, so I did not replace it. This is a read-only check for the other profile and its result will not be saved under your name.\n\n1. Tap this link (good for 30 minutes): ${link}\n2. Drag the blue button to your bookmarks bar\n3. Open the other Brainly profile and click the bookmark - the count will be sent back to you\n\nTo sync your own account later, use /answers sync.`);
     }
-    await db("ambassadors", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ slack_id: userId, profile_url: url, updated_at: nowIso() }) });
+    const changedProfile = await resetLinkedProfile(userId, url);
+    await db("ambassadors", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ slack_id: userId, profile_url: url, ...(changedProfile ? { brainly_name: null, brainly_count: null, synced_at: null, sync_days: null, sync_error: null, sync_token_hash: null, sync_token_expires_at: null, sync_target_profile_url: null } : {}), updated_at: nowIso() }) });
     return ephemeral(`${claimOwn ? "Saved as your own profile" : "Saved"}! We will update your answers automatically. Want to update right now? Type \`/answers sync\`.`);
   }
   if (sub === "check") {
@@ -336,6 +347,7 @@ async function commandResponse(command: Record<string, string>) {
       const link = `${PUBLIC_APP_URL}/sync.html?token=${encodeURIComponent(issued.token)}`;
       return ephemeral(`This profile is not linked yet, so this is a read-only check. It will not replace your own linked profile or save the result under your name.\n\n1. Tap this link (good for 30 minutes): ${link}\n2. Drag the blue button to your bookmarks bar\n3. Open that Brainly profile and click the bookmark - the count will be sent back to you`);
     }
+    if (!await userRow(userId)) await db("ambassadors", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ slack_id: userId, updated_at: nowIso() }) });
     if (normalizeProfileUrl(owner.profile_url || "") === normalizeProfileUrl(targetUrl) && owner.slack_id === userId) {
       const issued = await issueToken(userId);
       const link = `${PUBLIC_APP_URL}/sync.html?token=${encodeURIComponent(issued.token)}`;
