@@ -15,7 +15,7 @@ The server-side parser reads only the public profile response. It recognizes Bra
 - `/answers leaderboard [week|2 weeks|month|2 months|3 months]` posts period progress in-channel.
 - Dated records in `brainly_activities` power period calculations and leaderboards.
 - A one-time token bookmarklet lets an ambassador push the visible count and dated activity from their own signed-in browser when the worker is blocked. It carries no service-role key. A normal sync updates the owner's own linked row. With `/answers check`, the checker can sync another member's profile and the answers save under that member's Slack row — the checker's own linked profile is not changed.
-- `/answers check <profile URL>` — for every user, not only admins — issues a one-time sync link for another member's Brainly profile. Open that member's profile and click the bookmark; the count and dated activity save under that member's name.
+- `/answers check <profile URL> [7 days|1 month|2 months|3 months]` — for every user, not only admins — issues a one-time sync link for another member's Brainly profile and selected range. Without a range, it uses 3 months. Open that member's profile and click the bookmark; the count and dated activity save under that member's name.
 - The bookmarklet loads older answers automatically. Users never click "Show more" by hand — the bookmarklet clicks it for them and stops once it passes the 90-day boundary. It also reads the exact answer timestamp from each question page, so week and month counts are exact instead of based on relative labels like "1 week ago".
 
 ## Architecture
@@ -161,7 +161,7 @@ Note: this updates the lifetime total only. Period leaderboards (`/answers week`
 3. The worker loads more answers automatically and records public dated activity when Brainly allows access.
 4. If Brainly blocks the browser with a human-verification challenge, the worker records the error and does not bypass it; the reminder workflow may notify the ambassador.
 5. If Brainly blocks the worker, run `/answers sync 30 days` or choose another range in Slack. Drag the bookmarklet to your bookmarks bar, then click it once on your loaded Brainly profile. You never click “Show more” by hand. The bookmarklet loads older answers automatically, stops at the selected boundary, and reads the exact timestamp of each answer from its question page. Use `/answers sync 3 months` when you need the full three-month report.
-6. To check another member, any user runs `/answers check <member profile URL>` in Slack, opens the sync link it sends, drags the blue button, then opens that member's profile and clicks the bookmark. The answers save under that member's name; the checker's own linked profile is unchanged.
+6. To check another member, any user runs `/answers check <member profile URL> 7 days`, `/answers check <member profile URL> 1 month`, `/answers check <member profile URL> 2 months`, or `/answers check <member profile URL> 3 months` in Slack. Without a range, it uses 3 months. Open the sync link it sends, drag the blue button, then open that member's profile and click the bookmark. The answers save under that member's name; the checker's own linked profile is unchanged.
 7. Run `/answers week` to see your parsed activity during the last 7 days.
 8. Run `/answers leaderboard 2 weeks` to publish team progress during the last 14 days.
 
@@ -173,7 +173,7 @@ The server accesses only the public profile URL. It never signs in to Brainly or
 - `/answers link <profile URL>` — save a public Brainly profile for automatic parsing.
 - `/answers sync [7 days|30 days|60 days|3 months]` — get a one-time link with a bookmarklet that loads and saves only the selected range. No range means 3 months.
 - `/answers sync 7 days|30 days|60 days|3 months` — choose how much history to load before using the bookmarklet. `/answers sync` defaults to 3 months.
-- `/answers check <profile URL>` — check another member's answers. Issues a one-time sync link for that member's profile; the answers save under the member's Slack row and your own linked profile is not changed. Available to every user.
+- `/answers check <profile URL> [7 days|1 month|2 months|3 months]` — check another member's answers for a selected range. Without a range, it uses 3 months. The answers save under the member's Slack row and your own linked profile is not changed. Available to every user.
 - `/answers` — show the latest lifetime account count from the latest sync.
 - `/answers week|2 weeks|month|2 months|3 months` — show progress for that period.
 - `/answers leaderboard [week|2 weeks|month|2 months|3 months]` — post period progress in-channel. The default is the last 7 days.

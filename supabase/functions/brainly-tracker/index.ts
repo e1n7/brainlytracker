@@ -292,6 +292,8 @@ function syncPeriodFor(parts: string[]) {
     week: { days: 7, label: "7 days" },
     "7 days": { days: 7, label: "7 days" },
     month: { days: 30, label: "30 days" },
+    "1 month": { days: 30, label: "30 days" },
+    "1 months": { days: 30, label: "30 days" },
     "30 days": { days: 30, label: "30 days" },
     "2 months": { days: 60, label: "60 days" },
     "60 days": { days: 60, label: "60 days" },
@@ -324,7 +326,7 @@ async function commandResponse(command: Record<string, string>) {
   const userId = command.user_id;
   const args = (command.text || "").trim().split(/\s+/).filter(Boolean);
   const sub = (args[0] || "").toLowerCase();
-  if (sub === "help") return ephemeral(`*Brainly Tracker - what you can do*\n\n- First time or switching back? Send your profile: \`/answers link <your Brainly profile link>\`\n- Check another profile without replacing yours: \`/answers check <other Brainly profile link>\`\n- Update your answers now: \`/answers sync [7 days|30 days|60 days|3 months]\`\n- See your latest count: \`/answers\`\n- Answers this week or month: \`/answers week\` or \`/answers month\`\n- Team ranking: \`/answers leaderboard\`\n\nEasy guide: ${tutorialUrl()}`);
+  if (sub === "help") return ephemeral(`*Brainly Tracker - what you can do*\n\n- First time or switching back? Send your profile: \`/answers link <your Brainly profile link>\`\n- Check another profile with a range: \`/answers check <profile link> [7 days|1 month|2 months|3 months]\`\n- Update your answers now: \`/answers sync [7 days|30 days|60 days|3 months]\`\n- See your latest count: \`/answers\`\n- Answers this week or month: \`/answers week\` or \`/answers month\`\n- Team ranking: \`/answers leaderboard\`\n\nEasy guide: ${tutorialUrl()}`);
   if (sub === "tutorial") return ephemeral(`Here is the easy guide: ${tutorialUrl()}`);
   if (sub === "link") {
     const url = cleanBrainlyUrl(args[1] || "");
@@ -335,22 +337,25 @@ async function commandResponse(command: Record<string, string>) {
   }
   if (sub === "check") {
     const targetUrl = cleanBrainlyUrl(args[1] || "");
+    const requestedPeriod = syncPeriodFor(args.slice(2));
+    if (args.length > 2 && !requestedPeriod) return ephemeral("Choose a check range: \`/answers check <profile link> 7 days\`, \`1 month\`, \`2 months\`, or \`3 months\`.");
+    const checkPeriod = requestedPeriod || { days: 90, label: "3 months" };
     const owner = await findAmbassadorByProfile(targetUrl);
     if (!owner) {
       const issued = await issueToken(userId, targetUrl);
-      const link = `${PUBLIC_APP_URL}/sync.html?token=${encodeURIComponent(issued.token)}`;
-      return ephemeral(`This profile is not linked yet, so this is a read-only check. It will not replace your own linked profile or save the result under your name.\n\n1. Tap this link (good for 30 minutes): ${link}\n2. Drag the blue button to your bookmarks bar\n3. Open that Brainly profile and click the bookmark - the count will be sent back to you`);
+      const link = `${PUBLIC_APP_URL}/sync.html?token=${encodeURIComponent(issued.token)}&period=${encodeURIComponent(checkPeriod.label)}`;
+      return ephemeral(`This profile is not linked yet, so this is a read-only check for *${checkPeriod.label}*. It will not replace your own linked profile or save the result under your name.\n\n1. Tap this link (good for 30 minutes): ${link}\n2. Drag the blue button to your bookmarks bar\n3. Open that Brainly profile and click the bookmark - the count will be sent back to you`);
     }
     if (!await userRow(userId)) await db("ambassadors", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ slack_id: userId, updated_at: nowIso() }) });
     if (normalizeProfileUrl(owner.profile_url || "") === normalizeProfileUrl(targetUrl) && owner.slack_id === userId) {
       const issued = await issueToken(userId);
-      const link = `${PUBLIC_APP_URL}/sync.html?token=${encodeURIComponent(issued.token)}`;
-      return ephemeral(`This is your own profile, so use the normal sync link:\n\n1. Tap this link (good for 30 minutes): ${link}\n2. Drag the blue button to your bookmarks bar\n3. Open your Brainly profile and click that bookmark - it loads more answers and syncs by itself`);
+      const link = `${PUBLIC_APP_URL}/sync.html?token=${encodeURIComponent(issued.token)}&period=${encodeURIComponent(checkPeriod.label)}`;
+      return ephemeral(`This is your own profile, so use the normal sync link for *${checkPeriod.label}*:\n\n1. Tap this link (good for 30 minutes): ${link}\n2. Drag the blue button to your bookmarks bar\n3. Open your Brainly profile and click that bookmark - it loads more answers and syncs by itself`);
     }
     const issued = await issueToken(userId, targetUrl);
-    const link = `${PUBLIC_APP_URL}/sync.html?token=${encodeURIComponent(issued.token)}`;
+    const link = `${PUBLIC_APP_URL}/sync.html?token=${encodeURIComponent(issued.token)}&period=${encodeURIComponent(checkPeriod.label)}`;
     const ownerName = owner.brainly_name ? ` for *${owner.brainly_name}*` : "";
-    return ephemeral(`You can check that member's answers${ownerName}. This will not change your own linked profile.\n\n1. Tap this link (good for 30 minutes): ${link}\n2. Drag the blue button to your bookmarks bar\n3. Open *that member's* Brainly profile page and click the bookmark - it loads more answers and saves them under that member's name`);
+    return ephemeral(`You can check that member's answers${ownerName} for *${checkPeriod.label}*. This will not change your own linked profile.\n\n1. Tap this link (good for 30 minutes): ${link}\n2. Drag the blue button to your bookmarks bar\n3. Open *that member's* Brainly profile page and click the bookmark - it loads more answers and saves them under that member's name`);
   }
   if (sub === "sync") {
     if (!await userRow(userId)) throw new Error("First, send me your Brainly profile link like this:\n/answers link https://brainly.ph/app/profile/44277290");
